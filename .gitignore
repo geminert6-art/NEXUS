@@ -1,0 +1,17 @@
+out/
+**/__pycache__/
+*.p12
+node_modules/
+*.jks
+tools/node_modules
+
+# Local private signing material, data, and environment configuration.
+.env
+.env.*
+*.pfx
+*.pem
+*.keystore
+*.key
+*.nexus
+nexus-release-key/
+pass

@@ -1,0 +1,11 @@
+{
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.1",
+    "@fontsource/ibm-plex-mono": "^6.0.1",
+    "@fontsource/instrument-serif": "^6.0.0",
+    "lucide-static": "^1.96.0",
+    "markdown-it": "^15.2.2",
+    "onnxruntime-web": "^1.20.1",
+    "pdfjs-dist": "^4.10.38"
+  }
+}

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' blob:; img-src 'self' blob: data:; connect-src 'self' blob:; media-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta name="theme-color" content="#07080a">
+<title>NEXUS</title><link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css">
+</head><body>
+<div id="sky"></div><canvas id="light"></canvas><canvas id="map" aria-label="Interactive star map. Move with arrow keys, press Enter to inspect the nearest star, or use Search." tabindex="0"></canvas>
+<div id="empty" hidden></div>
+<header>
+<button data-a="spaces" class="brand" aria-label="Switch workspace"><img alt="" src="mark.svg"><strong>NEXUS</strong><span class="space" id="space"></span><i data-i="chevron-down"></i></button>
+<button class="search" data-a="search" aria-label="Universal search"><i data-i="search"></i><span>Search your universe</span><kbd>Ctrl K</kbd></button>
+<div class="tools"><button data-a="sync" class="quiet sync" aria-label="Sync and backups"><i data-i="lock-keyhole"></i><span id="state">Local only</span></button><button class="quiet" data-a="settings" aria-label="Settings"><i data-i="settings-2"></i></button></div>
+</header>
+<nav class="glass">
+<button data-a="home" aria-label="Universe" class="current"><i data-i="orbit"></i></button>
+<button data-a="library" aria-label="Library"><i data-i="library"></i></button>
+<button data-a="tasks" aria-label="Tasks"><i data-i="list-checks"></i></button>
+<button data-a="marks" aria-label="Bookmarks"><i data-i="bookmark"></i></button>
+<button data-a="history" aria-label="Activity"><i data-i="history"></i></button>
+<hr>
+<button data-a="ask" aria-label="Ask NEXUS"><i data-i="sparkles"></i></button>
+</nav>
+<footer>
+<button data-a="filters" id="scope" class="quiet"><i data-i="sliders-horizontal"></i><span><strong id="filter">All stars</strong><small id="counts"></small></span></button>
+<button class="primary" id="create" data-a="create" aria-label="Create a star"><i data-i="plus"></i><span>Create star</span></button>
+<div class="zoom"><button data-a="out" aria-label="Zoom out"><i data-i="minus"></i></button><button data-a="fit" id="level" aria-label="Fit all stars">100%</button><button data-a="in" aria-label="Zoom in"><i data-i="plus"></i></button><b></b><button data-a="fit" aria-label="Recenter"><i data-i="scan"></i></button></div>
+</footer>
+<div id="mobile-tools"><button data-a="filters" aria-label="Filter stars"><i data-i="sliders-horizontal"></i></button><button data-a="fit" aria-label="Fit stars"><i data-i="scan"></i></button></div>
+<div id="shade" hidden></div><aside id="panel" role="dialog" aria-modal="true" tabindex="-1" hidden></aside>
+<div id="veil" hidden><section id="modal" role="dialog" aria-modal="true" tabindex="-1"></section></div>
+<div id="toast" role="status" hidden></div>
+<div id="splash"><img src="mark.svg" alt=""><strong>NEXUS</strong><p id="boot">Mapping your universe</p></div>
+<script src="lib/markdown.js"></script><script type="module" src="main.js"></script><script src="boot.js"></script>
+</body></html>

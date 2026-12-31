@@ -3,6 +3,12 @@ on:
   workflow_dispatch:
   push:
     branches: [fix/native-qualification-and-integrity]
+    paths:
+      - "app/**"
+      - "android/**"
+      - "qa/android/**"
+      - "tools/build.py"
+      - ".github/workflows/native-android.yml"
 permissions:
   contents: read
 jobs:

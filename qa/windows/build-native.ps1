@@ -69,10 +69,17 @@ if($LASTEXITCODE){
  & $probe
  if($LASTEXITCODE){throw 'WebView2 runtime still unavailable'}
 }
-python -m pip install --disable-pip-version-check playwright==1.62.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0
-if($LASTEXITCODE){throw 'Test dependency failed'}
-python qa/windows/native.py --app "$install\NEXUS.exe" --picker $picker --work $work
-if($LASTEXITCODE){
+$installedQA=Join-Path $work 'InstalledQualification.exe'
+& $csc -nologo -noconfig '-nostdlib+' -langversion:7.2 -platform:x64 "-out:$installedQA" @refs @uia qa\windows\InstalledQualification.cs
+if($LASTEXITCODE){throw 'Installed UI Automation driver compile failed'}
+$native=Start-Process -FilePath $installedQA -ArgumentList "`"$install\NEXUS.exe`"","`"$picker`"","`"$work`"" -PassThru -NoNewWindow
+if(!$native.WaitForExit(270000)){Stop-Process -Id $native.Id -Force;throw 'Installed UI Automation exceeded test timeout'}
+$installedExit=$native.ExitCode
+if(Test-Path "$work\installed-ui-summary.json"){
+ $summary=Get-Content "$work\installed-ui-summary.json" -Raw|ConvertFrom-Json -AsHashtable
+ $summary.source=$env:GITHUB_SHA;$summary.installedExeSha256=(Get-FileHash "$install\NEXUS.exe").Hash.ToLowerInvariant();$summary.installerSha256=(Get-FileHash "$root\out\NEXUS-Setup-x64.exe").Hash.ToLowerInvariant();$summary|ConvertTo-Json -Depth 5 | Set-Content "$work\summary.json"
+}
+if($installedExit -ne 0){
  # Diagnose exact Host source independently of CDP. Never report this as an
  # installed-binary gate pass. The original process is already closed by native.py.
  if(Get-Process -Name NEXUS -ErrorAction SilentlyContinue){throw 'Owned installed app did not close; refusing a second process'}

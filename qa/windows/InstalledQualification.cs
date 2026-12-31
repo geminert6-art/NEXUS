@@ -1,0 +1,58 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Diagnostics;
+using System.Threading;
+using System.Windows.Automation;
+using System.Text;
+using System.Collections.Generic;
+
+// Genuine UI Automation of the exact installed executable. No debug endpoint.
+class InstalledQualification {
+ static Process app; static string binary,picker,work; static readonly List<string> checks=new List<string>();
+ static string phase="startup";
+ static void Require(bool ok,string reason){if(!ok)throw new InvalidOperationException(reason);}
+ static void Mark(string name){checks.Add(name);Console.WriteLine(name+" PASS");}
+ static AutomationElement Root(){app.Refresh();var hwnd=app.MainWindowHandle;return hwnd==IntPtr.Zero?null:AutomationElement.FromHandle(hwnd);}
+ static AutomationElement Wait(Func<AutomationElement,bool> predicate,int seconds=20){
+  var end=DateTime.UtcNow.AddSeconds(seconds);
+  while(DateTime.UtcNow<end){
+   Require(app!=null&&!app.HasExited,"Owned app exited");
+   try{var r=Root();if(r!=null){foreach(AutomationElement e in r.FindAll(TreeScope.Descendants,Condition.TrueCondition))if(predicate(e))return e;}}catch(ElementNotAvailableException){}catch(System.Runtime.InteropServices.COMException){}
+   Thread.Sleep(200);
+  }
+  throw new InvalidOperationException("Expected owned accessible control not found");
+ }
+ static bool Name(AutomationElement e,string name,bool contains=false){var s=e.Current.Name??"";return contains?s.IndexOf(name,StringComparison.OrdinalIgnoreCase)>=0:String.Equals(s,name,StringComparison.OrdinalIgnoreCase);}
+ static void Button(string name,bool contains=false){
+  var e=Wait(x=>x.Current.ControlType==ControlType.Button&&x.Current.IsEnabled&&!x.Current.IsOffscreen&&Name(x,name,contains));
+  Require(e.TryGetCurrentPattern(InvokePattern.Pattern,out object pattern),"Button not invokable via accessibility");((InvokePattern)pattern).Invoke();
+ }
+ static void Fill(string name,string value){
+  var e=Wait(x=>x.Current.ControlType==ControlType.Edit&&x.Current.IsEnabled&&Name(x,name));
+  Require(e.TryGetCurrentPattern(ValuePattern.Pattern,out object pattern),"Accessible editor value pattern unavailable");((ValuePattern)pattern).SetValue(value);
+ }
+ static void VisibleText(string s){Wait(x=>!x.Current.IsOffscreen&&Name(x,s,true));}
+ static void Start(){app=Process.Start(new ProcessStartInfo(binary){UseShellExecute=false});Wait(x=>x.Current.ControlType==ControlType.Button&&Name(x,"Create a star"),35);}
+ static void Stop(bool graceful){
+  if(app==null)return;
+  try{if(!app.HasExited){bool requested=app.CloseMainWindow();if(!requested||!app.WaitForExit(15000)){app.Kill();app.WaitForExit(10000);if(graceful)throw new InvalidOperationException("Owned application did not close gracefully");}}}finally{app.Dispose();app=null;}
+ }
+ static string Quote(string s){return "\""+s.Replace("\"","\\\"")+"\"";}
+ static void Picker(string mode,string path=null){
+  var proc=Process.Start(new ProcessStartInfo(picker,app.Id+" "+mode+(path==null?"":" "+Quote(path))){UseShellExecute=false,CreateNoWindow=true});
+  try{Require(proc.WaitForExit(35000)&&proc.ExitCode==0,"Actual native dialog action failed");}finally{proc.Dispose();}
+ }
+ static int Main(string[] args){
+  if(args.Length!=3)return 2;binary=args[0];picker=args[1];work=args[2];string fixture=Path.Combine(work,"Nexus UIA beacon.md"),original="## Native UIA preview beacon\nSynthetic exact fixture.\n";File.WriteAllText(fixture,original,new UTF8Encoding(false));
+  try {
+   Start();Mark("installed-accessible-startup");
+   phase="note-create";Button("Create a star");Button("A Markdown page for your thoughts",true);Fill("Title","Native installed persistence");Fill("Markdown","Synthetic installed note body.");Button("Done");VisibleText("Native installed persistence");VisibleText("Synthetic installed note body.");Mark("installed-note-edit");
+   phase="picker-cancel";Button("close");Button("Create a star");Button("Link file",true);Picker("cancel");VisibleText("Link file");Mark("installed-native-cancel");
+   phase="picker-select";Button("Link file",true);Picker("file",fixture);VisibleText("Native UIA preview beacon");Mark("installed-native-select-preview");
+   phase="revoke";Button("Disconnect");Button("Disconnect");VisibleText("Local sources");Require(File.ReadAllText(fixture)==original,"Original fixture changed");Mark("installed-native-revocation");
+   phase="restart";Stop(true);Start();Button("Universal search");Fill("Search","Native installed persistence");Button("Native installed persistence",true);VisibleText("Synthetic installed note body.");Mark("installed-graceful-restart-persistence");Stop(true);phase="complete";return 0;
+  }catch(Exception ex){Console.WriteLine("installedUIFailure="+phase+":"+ex.GetType().Name);return 1;}
+  finally{try{Stop(false);}catch{};File.WriteAllText(Path.Combine(work,"installed-ui-summary.json"),"{\"passed\":"+(phase=="complete"?"true":"false")+",\"phase\":\""+phase+"\",\"checks\":["+String.Join(",",checks.Select(n=>"\""+n+"\""))+"]}");}
+ }
+}

@@ -115,15 +115,18 @@ set +e;timeout 240 "$ADB" -s emulator-5584 shell am instrument -w -r --no-test-a
 "$ADB" -s emulator-5584 pull '/sdcard/Download/Nexus native QA beacon.md' "$W/readback.md" >/dev/null;cmp "$W/Nexus native QA beacon.md" "$W/readback.md"
 python3 - "$W/test.log" "$status" "$REPORT/summary.json" <<'PY'
 import json,os,re,sys,pathlib
-log=pathlib.Path(sys.argv[1]).read_text(errors='replace');required=['real-webview-ready','rendered-pixels','atlas-touch','note-edit','activity-relaunch-persistence','real-saf-cancel','real-saf-select-preview','native-revocation','compatibility-canvas','native-v1-import','native-v2-upgrade-recovery','native-v2-reopen'];observed=re.findall(r'^INSTRUMENTATION_STATUS: nexus_check=([a-z-]+)\s*$',log,re.M);codes=re.findall(r'^INSTRUMENTATION_CODE: (-?\d+)\s*$',log,re.M);passed=int(sys.argv[2])==0 and observed==required and codes==['-1'] and 'INSTRUMENTATION_RESULT: failure=' not in log
-failure=re.findall(r'^INSTRUMENTATION_RESULT: failure=([a-z-]{1,40}:[A-Za-z0-9_]{1,80})\s*$',log,re.M)
-report={'source':os.environ['GITHUB_SHA'],'passed':passed,'failure':failure[0] if len(failure)==1 else None,'checks':observed,'expected':required,'instrumentationExit':int(sys.argv[2]),'resultCode':codes[-1] if codes else None,'fixtureUnchanged':True,'appSha256':os.environ['NEXUS_APP_SHA'],'testSha256':os.environ['NEXUS_QA_SHA'],'api':34,'abi':'x86_64','hardwareKvm':True,'noAppPermissionRequests':True,'matchingVerifiedSigner':True,'apkAlignmentVerified':True}
+log=pathlib.Path(sys.argv[1]).read_text(errors='replace');required=['real-webview-ready','rendered-pixels','atlas-touch','note-edit','activity-relaunch-persistence','real-saf-cancel','real-saf-select-preview','native-revocation','native-v1-import','native-v2-upgrade-recovery','native-v2-reopen','compatibility-canvas'];observed=re.findall(r'^INSTRUMENTATION_STATUS: nexus_check=([a-z0-9-]+)\s*$',log,re.M);codes=re.findall(r'^INSTRUMENTATION_CODE: (-?\d+)\s*$',log,re.M);passed=int(sys.argv[2])==0 and observed==required and codes==['-1'] and 'INSTRUMENTATION_RESULT: failure=' not in log
+failure=re.findall(r'^INSTRUMENTATION_RESULT: failure=([a-z0-9-]{1,60}:[A-Za-z0-9_]{1,80})\s*$',log,re.M)
+report={'source':os.environ['GITHUB_SHA'],'passed':False,'instrumentationPassed':passed,'failure':failure[0] if len(failure)==1 else None,'checks':observed,'expected':required,'instrumentationExit':int(sys.argv[2]),'resultCode':codes[-1] if codes else None,'fixtureUnchanged':True,'appSha256':os.environ['NEXUS_APP_SHA'],'testSha256':os.environ['NEXUS_QA_SHA'],'api':34,'abi':'x86_64','hardwareKvm':True,'noAppPermissionRequests':True,'matchingVerifiedSigner':True,'apkAlignmentVerified':True}
 pathlib.Path(sys.argv[3]).write_text(json.dumps(report,indent=2));print(json.dumps(report));raise SystemExit(0 if passed else 1)
 PY
+PHASE=independent-v2-proof
 "$ADB" -s emulator-5584 pull '/sdcard/Download/Nexus QA remote.nexus' "$W/remote-result.nexus" >/dev/null;node qa/android/exchange-fixtures.mjs verify "$W"
+"$ADB" -s emulator-5584 pull '/sdcard/Download/Nexus QA base.nexus' "$W/base-readback.nexus" >/dev/null;cmp "$W/Nexus QA base.nexus" "$W/base-readback.nexus"
+PHASE=source-after
+git diff --exit-code;git diff --cached --exit-code
 python3 - "$REPORT/summary.json" <<'PY2'
 import json,sys,pathlib
-p=pathlib.Path(sys.argv[1]);s=json.loads(p.read_text());s['nativeV2PayloadIndependentlyDecrypted']=True;p.write_text(json.dumps(s,indent=2))
+p=pathlib.Path(sys.argv[1]);s=json.loads(p.read_text());assert s['instrumentationPassed'];s.update(passed=True,nativeV2PayloadIndependentlyDecrypted=True,baseFixtureUnchanged=True,sourceAfterVerified=True);p.write_text(json.dumps(s,indent=2))
 PY2
-git diff --exit-code;git diff --cached --exit-code
 PHASE=complete

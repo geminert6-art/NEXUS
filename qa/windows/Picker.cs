@@ -45,15 +45,22 @@ class Picker {
     Console.WriteLine("startupDialog=unknown");return 0;
    }
    if(dialog==null)throw new Exception("Owned native dialog absent");
+   var dialogHandle=new IntPtr(dialog.Current.NativeWindowHandle);
    if(kind=="cancel")Invoke(Find(dialog,new PropertyCondition(AutomationElement.AutomationIdProperty,"2")));
    else if(kind=="file"&&args.Length==3){
+    if(!System.IO.File.Exists(args[2]))throw new Exception("Native synthetic fixture missing");
     var edit=Find(dialog,new PropertyCondition(AutomationElement.AutomationIdProperty,"1148"));
     if(edit==null||!edit.TryGetCurrentPattern(ValuePattern.Pattern,out object val)){
-     edit=Find(dialog,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Edit));
+     var parent=edit??Find(dialog,new PropertyCondition(AutomationElement.AutomationIdProperty,"FileNameControlHost"));
+     edit=parent==null?null:Find(parent,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Edit));
+     if(edit==null)edit=Find(dialog,new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Edit),new OrCondition(new PropertyCondition(AutomationElement.NameProperty,"File name:"),new PropertyCondition(AutomationElement.NameProperty,"File name"))));
      if(edit==null||!edit.TryGetCurrentPattern(ValuePattern.Pattern,out val))throw new Exception("Native filename field absent");
     }
-    ((ValuePattern)val).SetValue(args[2]);Invoke(Find(dialog,new PropertyCondition(AutomationElement.AutomationIdProperty,"1")));
+    var filename=(ValuePattern)val;filename.SetValue(args[2]);if(!String.Equals(filename.Current.Value,args[2],StringComparison.OrdinalIgnoreCase))throw new Exception("Native filename value mismatch");
+    Invoke(Find(dialog,new PropertyCondition(AutomationElement.AutomationIdProperty,"1")));
    } else throw new Exception("Unknown test operation");
+   var closed=DateTime.UtcNow.AddSeconds(10);while(dialogHandle!=IntPtr.Zero&&IsWindowVisible(dialogHandle)&&DateTime.UtcNow<closed)Thread.Sleep(150);
+   if(dialogHandle!=IntPtr.Zero&&IsWindowVisible(dialogHandle))throw new Exception("Native dialog remained visible");
    Console.WriteLine("Native dialog action completed");return 0;
   }catch(Exception ex){Console.Error.WriteLine(ex.Message);return 1;}
  }

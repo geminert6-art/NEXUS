@@ -13,5 +13,11 @@ if(mode==='write'){
   const text=await seal(portable(w),pass);if(JSON.parse(text).format!=='NEXUS/1')throw Error('Expected V1 source fixture');await writeFile(join(dir,name),text)
  }
 }else if(mode==='verify'){
- const text=await readFile(join(dir,'remote-result.nexus'),'utf8');if(JSON.parse(text).format!=='NEXUS/2')throw Error('Expected upgraded V2 file');const w=await unseal(text,pass);const bodies=w.items.map(n=>n.body).sort();if(JSON.stringify(bodies)!==JSON.stringify(['Native local divergent content','Native remote divergent content']))throw Error('Both true branches not preserved');console.log('Actual selected native V2 payload decrypted, both divergent bodies preserved.')
+ const text=await readFile(join(dir,'remote-result.nexus'),'utf8');if(JSON.parse(text).format!=='NEXUS/2')throw Error('Expected upgraded V2 file');
+ const base=await unseal(await readFile(join(dir,'Nexus QA base.nexus'),'utf8'),pass),w=await unseal(text,pass)
+ const bodies=w.items.map(n=>n.body).sort();if(JSON.stringify(bodies)!==JSON.stringify(['Native local divergent content','Native remote divergent content']))throw Error('Both true branches not preserved');
+ const original=w.items.find(n=>n.id===base.items[0].id),copy=w.items.find(n=>n.id!==base.items[0].id)
+ if(w.id!==base.id||w.items.length!==2||!original?.resolution||copy?.conflictOrigin?.id!==original.id)throw Error('Workspace/receipt identity mismatch')
+ if(JSON.stringify(w)!==JSON.stringify(portable(w)))throw Error('Unexpected local-only fields')
+ console.log('Actual selected native V2 payload decrypted, exact workspace lineage and both divergent bodies preserved.')
 }else throw Error('Expected write or verify')

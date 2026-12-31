@@ -26,7 +26,12 @@ with launch(False) as (b,url):
  p.evaluate('v=>writeExchange(v)',base);review(p);commit(p);first=p.evaluate('readExchange()');assert json.loads(first)['format']=='NEXUS/1'
  q.evaluate('v=>writeExchange(v)',first);review(q);expect(q.locator('#modal')).to_contain_text('Older NEXUS versions cannot unlock');expect(q.locator('[data-a=applySync]')).to_have_text('Apply and upgrade file')
  press(q,'cancel');assert q.evaluate('readExchange()')==first
- review(q);commit(q);upgraded=q.evaluate('readExchange()');assert json.loads(upgraded)['format']=='NEXUS/2';assert len(bodies(q))==2
+ review(q)
+ # Inject an application shortcut at the exact async activation boundary, when
+ # the modal has closed but the durable workspace switch is still underway.
+ q.evaluate("""()=>{window.qaShortcut=null;const veil=document.querySelector('#veil');const observer=new MutationObserver(()=>{if(veil.hidden){observer.disconnect();const before=NexusState.ws.items.length;document.dispatchEvent(new KeyboardEvent('keydown',{key:'n',ctrlKey:true,bubbles:true}));window.qaShortcut={before,after:NexusState.ws.items.length}}});observer.observe(veil,{attributes:true,attributeFilter:['hidden']})}""")
+ commit(q);upgraded=q.evaluate('readExchange()');assert json.loads(upgraded)['format']=='NEXUS/2';assert len(bodies(q))==2
+ assert q.evaluate('qaShortcut!==null&&qaShortcut.before===qaShortcut.after'),q.evaluate('qaShortcut')
  recovery=q.evaluate('''async()=>{const d=await new Promise((res,rej)=>{const r=indexedDB.open('nexus-atlas',1);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});try{return await new Promise((res,rej)=>{const r=d.transaction('local','readonly').objectStore('local').get('recovery:'+NexusState.ws.id);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}finally{d.close()}}''');assert recovery==first
  p.evaluate('v=>writeExchange(v)',upgraded);review(p);commit(p);assert bodies(p)==bodies(q)
  q.evaluate('v=>writeExchange(v)',p.evaluate('readExchange()'));review(q);commit(q);assert bodies(q)==bodies(p);assert json.loads(q.evaluate('readExchange()'))['format']=='NEXUS/2'

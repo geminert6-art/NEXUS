@@ -6,6 +6,7 @@ using System.Threading;
 using System.Windows.Automation;
 using System.Text;
 using System.Collections.Generic;
+using System.Web.Script.Serialization;
 
 // Genuine UI Automation of the exact installed executable. No debug endpoint.
 class InstalledQualification {
@@ -39,6 +40,16 @@ class InstalledQualification {
   try{if(!app.HasExited){bool requested=app.CloseMainWindow();if(!requested||!app.WaitForExit(15000)){app.Kill();app.WaitForExit(10000);if(graceful)throw new InvalidOperationException("Owned application did not close gracefully");}}}finally{app.Dispose();app=null;}
  }
  static string Quote(string s){return "\""+s.Replace("\"","\\\"")+"\"";}
+ static bool ExactGrant(string expected){
+  string file=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NEXUSAtlas","grants.json");
+  try{
+   if(!File.Exists(file))return expected==null;
+   var rows=new JavaScriptSerializer().Deserialize<Dictionary<string,Dictionary<string,string>>>(File.ReadAllText(file));
+   if(expected==null)return rows.Count==0;
+   return rows.Count==1&&rows.Values.Any(v=>v.ContainsKey("kind")&&v["kind"]=="file"&&v.ContainsKey("path")&&String.Equals(v["path"],expected,StringComparison.OrdinalIgnoreCase));
+  }catch(IOException){return false;}
+ }
+ static void WaitGrant(string expected){var end=DateTime.UtcNow.AddSeconds(15);while(DateTime.UtcNow<end){if(ExactGrant(expected))return;Thread.Sleep(200);}throw new InvalidOperationException("Expected exact native grant state absent");}
  static void Picker(string mode,string path=null){
   var proc=Process.Start(new ProcessStartInfo(picker,app.Id+" "+mode+(path==null?"":" "+Quote(path))){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true});
   try{
@@ -53,9 +64,9 @@ class InstalledQualification {
   try {
    Start();Mark("installed-accessible-startup");
    phase="note-create";Button("Create a star");Button("A Markdown page for your thoughts",true);Fill("Title","Native installed persistence");Fill("Markdown","Synthetic installed note body.");Button("Done");VisibleText("Native installed persistence");VisibleText("Synthetic installed note body.");Mark("installed-note-edit");
-   phase="picker-cancel-close-note";Button("close");phase="picker-cancel-create-menu";Button("Create a star");phase="picker-cancel-link-file";Button("Link file",true);phase="picker-cancel-owned-dialog";Picker("cancel");phase="picker-cancel-return";VisibleText("Link file");Mark("installed-native-cancel");
-   phase="picker-select-link";Button("Link file",true);phase="picker-select-dialog";Picker("file",fixture);phase="picker-select-preview";VisibleText("Native UIA preview beacon");Mark("installed-native-select-preview");
-   phase="revoke-button";Button("Disconnect");phase="revoke-confirm";Button("Disconnect");phase="revoke-result";VisibleText("Local sources");Require(File.ReadAllText(fixture)==original,"Original fixture changed");Mark("installed-native-revocation");
+   phase="picker-cancel-close-note";Button("close");phase="picker-cancel-create-menu";Button("Create a star");phase="picker-cancel-link-file";Button("Link file",true);phase="picker-cancel-owned-dialog";Picker("cancel");phase="picker-cancel-return";VisibleText("Link file");WaitGrant(null);Mark("installed-native-cancel");
+   phase="picker-select-link";Button("Link file",true);phase="picker-select-dialog";Picker("file",fixture);phase="picker-select-grant";WaitGrant(fixture);phase="picker-select-title";VisibleText("Nexus UIA beacon.md");phase="picker-select-preview";VisibleText("Native UIA preview beacon");Mark("installed-native-select-preview");
+   phase="revoke-button";Button("Disconnect");phase="revoke-confirm";Button("Disconnect");phase="revoke-result";VisibleText("Local sources");WaitGrant(null);Require(File.ReadAllText(fixture)==original,"Original fixture changed");Mark("installed-native-revocation");
    phase="restart";Stop(true);Start();Button("Universal search");Fill("Search","Native installed persistence");Button("Native installed persistence",true);VisibleText("Synthetic installed note body.");Mark("installed-graceful-restart-persistence");Stop(true);phase="complete";return 0;
   }catch(Exception ex){Console.WriteLine("installedUIFailure="+phase+":"+ex.GetType().Name);return 1;}
   finally{try{Stop(false);}catch{};File.WriteAllText(Path.Combine(work,"installed-ui-summary.json"),"{\"passed\":"+(phase=="complete"?"true":"false")+",\"phase\":\""+phase+"\",\"checks\":["+String.Join(",",checks.Select(n=>"\""+n+"\""))+"]}");}

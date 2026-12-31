@@ -853,6 +853,11 @@ document.addEventListener('change',e=>{
 })
 document.addEventListener('keydown',e=>{
  const k=e.key.toLowerCase(),mod=e.ctrlKey||e.metaKey
+ if(applyingSync){
+  if(k==='escape'||mod&&['k','p','n','s'].includes(k))e.preventDefault()
+  // Do not block ordinary browser/system navigation; only app shortcuts.
+  return
+ }
  if(k==='escape'){e.preventDefault();dismiss();return}
  if(k==='tab'&&(over()||active())){
   const scope=over()?dialog:pane,items=[...scope.querySelectorAll('button,input,textarea,select')].filter(x=>x.offsetWidth&&!x.disabled)
@@ -878,9 +883,9 @@ async function start(){
  $$('[data-i]').forEach(el=>el.outerHTML=icon(el.dataset.i))
  $$('button[aria-label]').forEach(b=>b.title=b.getAttribute('aria-label'))
  scene=S.scene=new Scene({
-  select:id=>run('open',id),create:createMenu,
-  camera:c=>{if(w){w.camera=c;persist()}},
-  move:(id,p)=>{w.positions[id]=p;const n=S.nodes.get(id);if(n.rev)touch(n);record('Moved',n.title,id)}
+  select:id=>run('open',id),create:at=>{if(!applyingSync)createMenu(at)},
+  camera:c=>{if(w&&!applyingSync){w.camera=c;persist()}},
+  move:(id,p)=>{if(applyingSync)return;w.positions[id]=p;const n=S.nodes.get(id);if(n.rev)touch(n);record('Moved',n.title,id)}
  })
  try{
   worker=new Worker('./worker.js',{type:'module'})

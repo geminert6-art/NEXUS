@@ -46,6 +46,8 @@ Windows scans up to 6,000 entries per folder, Android and browser up to 4,000. D
 
 Choose the lock icon, then **Export encrypted copy**. Use a long unique passphrase of at least 12 characters. Keep it in your password manager. Copy the .nexus file to a second device or an authorized shared file provider. Choose **Import or merge** there. Choose **Sync with file** on each device in turn to merge changes and update that shared file. Let your provider finish each transfer before switching devices. Review counts before you approve a write. Use one writer at a time. The app has no server, automatic remote transport or account.
 
+Workspaces without conflict lineage retain NEXUS/1 compatibility. A reviewed conflict merge may explicitly upgrade a selected encrypted file to NEXUS/2. Older versions cannot unlock the upgraded file; update both devices and keep the exact pre-upgrade recovery copy. Ambiguous older branches may remain as separate copies rather than risk deleting independent work.
+
 The file contains personal stars including archived items, manual links between them, positions and bookmarks. It does not contain local sources, original files, linked applications, device permissions, preferences or activity. Link those separately on each device. Divergent item edits produce a conflict copy. Recent ancestry is retained for 80 revisions. Very old edits can produce extra copies. A previous encrypted file is kept locally before each shared-file write. **Save recovery copy** downloads that file. Verification and stale-content checks reduce write risks. Storage-provider operations cannot guarantee atomicity across devices. Keep independent exports. Losing a passphrase prevents recovery of that export.
 
 ## Privacy and data lifecycle

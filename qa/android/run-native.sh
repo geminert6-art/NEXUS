@@ -47,6 +47,9 @@ jar cf "$W/qa.jar" -C "$W/classes" .
 "$BT/apksigner" sign --ks "$NEXUS_KEY" --ks-key-alias nexus --ks-pass "file:$NEXUS_KEY_PASS_FILE" --v4-signing-enabled false --out "$W/qa.apk" "$W/qa-aligned.apk"
 "$BT/apksigner" verify --verbose --print-certs out/NEXUS-Android.apk > "$W/app.cert";"$BT/apksigner" verify --verbose --print-certs "$W/qa.apk" > "$W/qa.cert"
 [[ "$(grep 'certificate SHA-256 digest' "$W/app.cert")" == "$(grep 'certificate SHA-256 digest' "$W/qa.cert")" ]];rm "$NEXUS_KEY" "$NEXUS_KEY_PASS_FILE"
+"$BT/zipalign" -c 4 out/NEXUS-Android.apk;"$BT/zipalign" -c 4 "$W/qa.apk"
+"$BT/aapt" dump permissions out/NEXUS-Android.apk > "$W/permissions.txt";! grep -q 'uses-permission' "$W/permissions.txt"
+export NEXUS_APP_SHA="$(sha256sum out/NEXUS-Android.apk|cut -d' ' -f1)" NEXUS_QA_SHA="$(sha256sum "$W/qa.apk"|cut -d' ' -f1)"
 PHASE=boot
 export ANDROID_USER_HOME="$W/android-user" ANDROID_AVD_HOME="$W/avd" ANDROID_EMULATOR_HOME="$W/emulator-home" ANDROID_ADB_SERVER_PORT=5038 ADB_SERVER_SOCKET=tcp:localhost:5038
 mkdir -p "$ANDROID_USER_HOME" "$ANDROID_EMULATOR_HOME" "$ANDROID_AVD_HOME/NexusQA.avd"
@@ -84,6 +87,9 @@ PY
 deadline=$((SECONDS+300)); while ((SECONDS<deadline));do kill -0 "$EMUPID";if [[ "$(timeout 5 "$ADB" -s emulator-5584 shell getprop sys.boot_completed 2>/dev/null |tr -d '\r')" == 1 ]] && timeout 8 "$ADB" -s emulator-5584 shell pm path android >/dev/null 2>&1;then break;fi;sleep 2;done
 [[ $(timeout 5 "$ADB" -s emulator-5584 shell getprop sys.boot_completed|tr -d '\r') == 1 ]]
 [[ $(timeout 5 "$ADB" -s emulator-5584 shell getprop ro.build.version.sdk|tr -d '\r') == 34 ]]
+[[ $(timeout 5 "$ADB" -s emulator-5584 shell getprop ro.product.cpu.abi|tr -d '\r') == x86_64 ]]
+[[ $(timeout 5 "$ADB" -s emulator-5584 shell getprop ro.kernel.qemu|tr -d '\r') == 1 ]]
+[[ $("$ADB" devices | sed '/^List of devices attached/d;/^$/d' | awk '{print $1,$2}') == 'emulator-5584 device' ]]
 "$ADB" -s emulator-5584 shell input keyevent 82
 "$ADB" -s emulator-5584 shell settings put global window_animation_scale 0
 "$ADB" -s emulator-5584 shell settings put global transition_animation_scale 0
@@ -98,7 +104,8 @@ set +e;timeout 240 "$ADB" -s emulator-5584 shell am instrument -w -r --no-test-a
 python3 - "$W/test.log" "$status" "$REPORT/summary.json" <<'PY'
 import json,os,re,sys,pathlib
 log=pathlib.Path(sys.argv[1]).read_text(errors='replace');required=['real-webview-ready','rendered-pixels','atlas-touch','note-edit','activity-relaunch-persistence','real-saf-cancel','real-saf-select-preview','native-revocation','compatibility-canvas'];observed=re.findall(r'^INSTRUMENTATION_STATUS: nexus_check=([a-z-]+)\s*$',log,re.M);codes=re.findall(r'^INSTRUMENTATION_CODE: (-?\d+)\s*$',log,re.M);passed=int(sys.argv[2])==0 and observed==required and codes==['-1'] and 'INSTRUMENTATION_RESULT: failure=' not in log
-report={'source':os.environ['GITHUB_SHA'],'passed':passed,'checks':observed,'expected':required,'instrumentationExit':int(sys.argv[2]),'resultCode':codes[-1] if codes else None,'fixtureUnchanged':True}
+report={'source':os.environ['GITHUB_SHA'],'passed':passed,'checks':observed,'expected':required,'instrumentationExit':int(sys.argv[2]),'resultCode':codes[-1] if codes else None,'fixtureUnchanged':True,'appSha256':os.environ['NEXUS_APP_SHA'],'testSha256':os.environ['NEXUS_QA_SHA'],'api':34,'abi':'x86_64','hardwareKvm':True,'noAppPermissionRequests':True,'matchingVerifiedSigner':True,'apkAlignmentVerified':True}
 pathlib.Path(sys.argv[3]).write_text(json.dumps(report,indent=2));print(json.dumps(report));raise SystemExit(0 if passed else 1)
 PY
+git diff --exit-code;git diff --cached --exit-code
 PHASE=complete

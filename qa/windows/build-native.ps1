@@ -32,7 +32,16 @@ $picker=Join-Path $work 'Picker.exe'
 $uia=@('UIAutomationClient','UIAutomationTypes','WindowsBase') | ForEach-Object {"-r:$ref\$_.dll"}
 & $csc -nologo -noconfig '-nostdlib+' -langversion:7.2 -platform:x64 "-out:$picker" @refs @uia qa\windows\Picker.cs
 if($LASTEXITCODE){throw 'Picker driver compile failed'}
-$nsis="${env:ProgramFiles(x86)}\NSIS\makensis.exe";if(!(Test-Path $nsis)){throw 'NSIS missing'}
+$nsis=@("${env:ProgramFiles(x86)}\NSIS\makensis.exe","$env:ProgramFiles\NSIS\makensis.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+if(!$nsis){
+ # Standard signed/checksummed Chocolatey package, only on this disposable hosted runner.
+ choco install nsis --version=3.11 --yes --no-progress
+ if($LASTEXITCODE){throw 'Pinned NSIS installation failed'}
+ $nsis=@("${env:ProgramFiles(x86)}\NSIS\makensis.exe","$env:ProgramFiles\NSIS\makensis.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+if(!$nsis){throw 'NSIS missing after install'}
+$nsisVersion=& $nsis /VERSION
+if($LASTEXITCODE -or "$nsisVersion" -notmatch '3\.11'){throw 'Unexpected NSIS version'}
 Push-Location windows
 try { & $nsis /V2 setup.nsi; if($LASTEXITCODE){throw 'NSIS failed'} } finally {Pop-Location}
 $profile=Join-Path $env:LOCALAPPDATA 'NEXUSAtlas';$install=Join-Path $env:LOCALAPPDATA 'Programs\NEXUS'

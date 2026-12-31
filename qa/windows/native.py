@@ -31,6 +31,7 @@ def start(pw):
     if p.url=='https://nexus.invalid/index.html':
      p.set_default_timeout(12000);p.wait_for_selector('body.ready',state='attached',timeout=35000)
      assert p.evaluate('!!window.chrome.webview && isSecureContext && !!indexedDB && NexusState.nodes.size>=24')
+     p.wait_for_function("NexusState.scene.hit.some(h=>NexusState.scene.byId.get(h.id)?.n.title==='Atlas')",timeout=15000)
      return p
   time.sleep(.25)
  raise RuntimeError('Actual native page not ready')
@@ -38,7 +39,7 @@ def start(pw):
 def press(p,a,k=None):
  p.locator(f'[data-a="{a}"]'+('' if k is None else f'[data-k="{k}"]')+':visible').first.click(timeout=12000)
 
-def stop():
+def stop(require_graceful=False):
  global proc,browser
  if proc and proc.poll() is None:
   # Ask the single owned application's main window to close normally first.
@@ -46,6 +47,7 @@ def stop():
   try:proc.wait(timeout=15)
   except subprocess.TimeoutExpired:
    subprocess.run(['taskkill','/PID',str(proc.pid),'/T','/F'],timeout=15,check=False);proc.wait(timeout=15)
+   if require_graceful:raise RuntimeError('Native process failed to close gracefully')
  if browser:
   try:browser.close()
   except Exception:pass
@@ -67,10 +69,10 @@ try:
   press(p,'connect','file');picker('file',file);expect(p.locator('#preview')).to_contain_text('Native preview beacon',timeout=20000)
   assert p.evaluate('NexusState.ws.sources.length===1');check('native-file-picker-index-preview')
   press(p,'disconnect');press(p,'confirm');p.wait_for_function('NexusState.ws.sources.length===0');assert file.read_bytes()==original;check('revocation-original-preserved')
-  stop();p=start(pw);assert p.evaluate("NexusState.ws.items.some(n=>n.title==='Native QA persistence'&&n.body==='Synthetic Windows note, persisted locally.')");check('normal-process-relaunch-persistence')
+  stop(require_graceful=True);p=start(pw);assert p.evaluate("NexusState.ws.items.some(n=>n.title==='Native QA persistence'&&n.body==='Synthetic Windows note, persisted locally.')");check('normal-process-relaunch-persistence')
   stop()
 finally:
  stop()
  # Aggregate booleans only; no paths, raw browser contents, or user data.
- (work/'summary.json').write_text(json.dumps({'source':os.environ.get('GITHUB_SHA'),'passed':len(results)==7,'checks':results},indent=2))
+ (work/'summary.json').write_text(json.dumps({'source':os.environ.get('GITHUB_SHA'),'passed':len(results)==7,'checks':results,'installedExeSha256':hashlib.sha256(pathlib.Path(args.app).read_bytes()).hexdigest(),'installerSha256':hashlib.sha256(pathlib.Path('out/NEXUS-Setup-x64.exe').read_bytes()).hexdigest()},indent=2))
 assert len(results)==7

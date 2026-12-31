@@ -78,8 +78,8 @@ test('Exact duplicate, independent revision, same-revision collision are distinc
  assert.equal(classifyCreative(items,{...d,projectId:uid()}).kind,'new')
  const w={id:uid(),title:'Fixture',items,marks:[],positions:{}}
  const r=structuredClone(w);r.items[0].creative=c
- const merged=merge(w,r)
+ const merged=await merge(w,r)
  assert.equal(merged.stats.conflicts,1);assert.equal(merged.result.items.length,2)
- assert.equal(merge(merged.result,r).stats.conflicts,0)
+ assert.equal((await merge(merged.result,r)).stats.conflicts,0)
  assert.deepEqual(merged.result.items.map(x=>x.creative.fingerprint),[a.fingerprint,c.fingerprint])
 })

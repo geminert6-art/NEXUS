@@ -109,17 +109,25 @@ namespace Nexus {
   }
   public string Preview(string token){return Convert.ToBase64String(Read(Resolve(token,false),8));}
   public static string Load(string p){return Encoding.UTF8.GetString(Read(p,24));}
+  static int ExchangeVersion(string s){
+   if(s==null||Encoding.UTF8.GetByteCount(s)>24*1024*1024)return 0;
+   if(s.StartsWith("{\"format\":\"NEXUS/1\",",StringComparison.Ordinal))return 1;
+   if(s.StartsWith("{\"format\":\"NEXUS/2\",",StringComparison.Ordinal))return 2;
+   return 0;
+  }
   public object OpenExchange(string p){
    string s=Load(p);
-   if(!s.StartsWith("{\"format\":\"NEXUS/1\""))throw new IOException("Select a NEXUS workspace.");
+   if(ExchangeVersion(s)==0)throw new IOException("Select a NEXUS workspace.");
    exchange=p;stamp=Hash(s);nonce=Id();
    return new{token=nonce,text=s,title=Path.GetFileName(p)};
   }
   public void End(string token){if(token==nonce)nonce=stamp=exchange=null;}
   public void Commit(string token,string text){
-   if(nonce==null||token!=nonce||!text.StartsWith("{\"format\":\"NEXUS/1\""))throw new IOException("Reopen the workspace file.");
+   if(nonce==null||token!=nonce)throw new IOException("Reopen the workspace file.");
    try{
-    if(Hash(Load(exchange))!=stamp)throw new IOException("The file changed during review. Reopen it.");
+    string existing=Load(exchange);
+    if(Hash(existing)!=stamp)throw new IOException("The file changed during review. Reopen it.");
+    if(ExchangeVersion(text)==0||ExchangeVersion(text)<ExchangeVersion(existing))throw new IOException("Invalid workspace format or downgrade. Reopen the file.");
     Atomic(exchange,text);
     if(Load(exchange)!=text)throw new IOException("Could not verify the saved file.");
    }finally{End(token);}

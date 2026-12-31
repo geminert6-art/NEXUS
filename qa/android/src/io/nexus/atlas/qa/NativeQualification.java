@@ -16,9 +16,11 @@ public final class NativeQualification extends Instrumentation {
     private Activity activity;
     private WebView web;
     private String phase="launch";
+    private String recoverySha;
+    private static final String exchangePass="Synthetic native exchange fixture 123";
     private final String home="https://nexus.invalid/index.html";
     private static final String title="Native Android QA note",body="Synthetic persisted Android note.";
-    @Override public void onCreate(Bundle args){super.onCreate(args);start();}
+    @Override public void onCreate(Bundle args){super.onCreate(args);recoverySha=args.getString("recoverySha","");start();}
     void mark(String name){Bundle r=new Bundle();r.putString("nexus_check",name);sendStatus(0,r);}
     void require(boolean pass,String reason){if(!pass)throw new IllegalStateException(reason);}
     WebView find(View v){if(v instanceof WebView)return (WebView)v;if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++){WebView w=find(g.getChildAt(i));if(w!=null)return w;}}return null;}
@@ -76,6 +78,18 @@ public final class NativeQualification extends Instrumentation {
         long end=SystemClock.elapsedRealtime()+seconds*1000;
         while(SystemClock.elapsedRealtime()<end){if(clickLabel(getUiAutomation().getRootInActiveWindow(),label))return true;SystemClock.sleep(300);}return false;
     }
+    void actualFile(String name){
+        SystemClock.sleep(500);
+        if(!choose(name,2)){
+            require(choose("Show roots",4)||choose("Open from",2),"DocumentsUI roots control unavailable");
+            require(choose("Downloads",5),"Downloads provider unavailable");
+            require(choose(name,10),"Synthetic document not found in actual chooser");
+        }
+    }
+    void openTransfer(String kind,String file)throws Exception{
+        button("header [data-a=sync]");button("#panel [data-a=transfer][data-k="+kind+"]");actualFile(file);
+        fill("#password",exchangePass);button("#modal [data-a=unlock]");until("!!document.querySelector('#modal [data-a=applySync]')");
+    }
     void finishActivity(){if(activity!=null){Activity old=activity;runOnMainSync(old::finish);waitForIdleSync();activity=null;web=null;SystemClock.sleep(700);}}
     @Override public void onStart(){
         Bundle out=new Bundle();try{
@@ -103,6 +117,12 @@ public final class NativeQualification extends Instrumentation {
             phase="revoke";button("#panel [data-a=disconnect]");button("#modal [data-a=confirm]");until("NexusState.ws.sources.length===0");require(getTargetContext().getContentResolver().getPersistedUriPermissions().isEmpty(),"Native grant not revoked");mark("native-revocation");
             phase="compatibility";
             finishActivity();launch(true);int[] layer={0};runOnMainSync(()->layer[0]=web.getLayerType());require(layer[0]==View.LAYER_TYPE_SOFTWARE,"Compatibility layer not installed");until("NexusState.scene.stats.renderer==='Canvas 2D'");mark("compatibility-canvas");
+            phase="native-v1-import";finishActivity();launch(false);openTransfer("load","Nexus QA base.nexus");button("#modal [data-a=applySync]");until("NexusState.ws.title==='Native exchange fixture'&&NexusState.ws.items.length===1&&!document.querySelector('header').inert");mark("native-v1-import");
+            phase="native-divergent-edit";until("NexusState.scene.hit.some(h=>NexusState.scene.byId.get(h.id)?.n.title==='Native branch fixture')");
+            tapCss(new JSONArray(js("(()=>{let s=NexusState.scene,h=s.hit.find(h=>s.byId.get(h.id).n.title==='Native branch fixture');return [h.x,h.y,innerWidth]})()")));until("document.querySelector('#panel h1')?.textContent==='Native branch fixture'");button("#panel [data-a=edit]");fill("#editor","Native local divergent content");button("#panel .bar [data-a=doneEditing]");until("NexusState.ws.items.some(n=>n.body==='Native local divergent content')");button("#panel [data-a=close]");
+            phase="native-v2-upgrade";openTransfer("exchange","Nexus QA remote.nexus");until("document.querySelector('#modal [data-a=applySync]')?.textContent.includes('Apply and upgrade file')");button("#modal [data-a=applySync]");until("NexusState.ws.items.length===2&&NexusState.ws.items.some(n=>n.body==='Native local divergent content')&&NexusState.ws.items.some(n=>n.body==='Native remote divergent content')&&!document.querySelector('header').inert");
+            js("window.qaRecoverySha=null;import('./storage.js').then(async d=>{let t=await d.get('recovery:'+NexusState.ws.id);let b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));window.qaRecoverySha=[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')})");until("window.qaRecoverySha==="+JSONObject.quote(recoverySha));mark("native-v2-upgrade-recovery");
+            phase="native-v2-reopen";openTransfer("exchange","Nexus QA remote.nexus");until("document.querySelector('#modal [data-a=applySync]')?.textContent.includes('Apply and update file')");button("#modal [data-a=cancel]");mark("native-v2-reopen");
             out.putString("result","NEXUS native qualification passed");finishActivity();finish(Activity.RESULT_OK,out);
         }catch(Throwable e){out.putString("failure",phase+":"+e.getClass().getSimpleName());try{finishActivity();}catch(Throwable ignored){}finish(Activity.RESULT_CANCELED,out);}
     }

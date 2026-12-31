@@ -4,7 +4,7 @@ import {Scene} from './scene.js'
 import * as db from './storage.js'
 import {call,events,platform,readBytes,pickCreative} from './bridge.js'
 import {inspectCreative,projectMetadata,classifyCreative} from './creative.js'
-import {seal,unseal,portable,merge} from './sync.js'
+import {seal,unseal,portable,merge,requiresV2} from './sync.js'
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)]
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const icon=k=>k?`<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">${icons[k]||icons.star}</svg>`:''
@@ -23,7 +23,7 @@ const safeName=s=>s.replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').slice(0,100)||'Wor
 const pane=$('#panel'),veil=$('#veil'),dialog=$('#modal')
 const S=window.NexusState={nodes:new Map(),edges:[],points:[],filter:new Set(),index:[],generation:0,scans:new Set(),errors:new Map(),cache:new Map(),queries:new Map(),seq:0}
 let w,spaces,scene,worker,current,modal,afterBuild,editing,anchor,cleanup,toastTimer,backstack=[],view,activeJob,focusReturn
-let askWorker,assistantSeq=0,exchangeToken=null
+let askWorker,assistantSeq=0,exchangeToken=null,applyingSync=false
 const saveStatus=new Map();let saveSequence=0
 let creativeJob=false,creativeReader=null
 function releaseCreative(){
@@ -34,7 +34,7 @@ const A={}
 const active=()=>!pane.hidden,over=()=>!veil.hidden
 function toast(s,len=3100){const el=$('#toast');el.textContent=s;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,len)}
 function fail(e){console.warn(e);toast(e?.message||String(e),5500)}
-async function run(a,k='',el=null){try{if(A[a])await A[a](k,el)}catch(e){fail(e)}}
+async function run(a,k='',el=null){if(applyingSync||(activeJob&&modal==='review'&&a!=='applySync'))return;try{if(A[a])await A[a](k,el)}catch(e){fail(e)}}
 function persist(){
  const ws=w,id=ws.id,seq=++saveSequence
  const before=saveStatus.get(id);saveStatus.set(id,{seq,error:before?.error||false})
@@ -61,6 +61,7 @@ function closeModal(){
  if(modal==='create')anchor=null
  if(modal==='confirm')A.confirm=null
  veil.hidden=true;dialog.replaceChildren();modal=null;scene.freeze=false;scene.paint()
+ if(!applyingSync)for(const e of $$('header,nav,footer,#panel,#mobile-tools,#map'))e.inert=false
  focusReturn?.focus?.({preventScroll:true})
 }
 function closePanel(back=true){
@@ -69,7 +70,7 @@ function closePanel(back=true){
 }
 function dismiss(){
  if(creativeJob&&modal==='creative'){closeModal();return}
- if(activeJob&&modal==='review'){toast('Finishing the file write…');return}
+ if(applyingSync||(activeJob&&modal==='review')){toast('Finishing the file write…');return}
  if(over())closeModal()
  else if(active())closePanel()
  else if(platform==='Android')call('exit')
@@ -91,6 +92,7 @@ function panel(title,i,html,{wide=false,id='',mode='',back=false}={}){
 function popup(title,i,html,mode='',custom=false){
  if(!over())focusReturn=document.activeElement
  modal=mode;veil.hidden=false;scene.freeze=true
+ for(const e of $$('header,nav,footer,#panel,#mobile-tools,#map'))e.inert=true
  dialog.setAttribute('aria-label',title)
  dialog.innerHTML=custom?html:bar(title,i,'cancel')+'<div class="content">'+html+'</div>'
  dialog.scrollTop=0;dialog.focus({preventScroll:true})
@@ -184,8 +186,9 @@ async function refresh(id,manual=false){
 }
 function schedule(id){clearTimeout(pendingScans.get(id));pendingScans.set(id,setTimeout(()=>refresh(id),900))}
 function refreshAll(){if(!document.hidden)for(const src of w.sources)if(src.kind!=='app')schedule(src.id)}
-async function activate(space){
+async function activate(space,guard=null){
  if(w){closeModal();closePanel(false);await persist()}
+ if(guard)await guard()
  w=S.ws=space;S.cache.clear();S.errors.clear();S.filter.clear();afterBuild=null
  askWorker?.terminate();askWorker=null
  for(const src of w.sources){
@@ -681,6 +684,10 @@ async function syncView(){
  cap('How it works')+'<p>Export once, then import on your other device. Use Sync with file on each device in turn. Wait for your storage provider to finish copying the latest version first. Conflicting edits are preserved as separate copies.</p><p>AES-GCM encryption protects the transfer file. Use a strong unique passphrase and keep it safe. There is no password reset.</p>'
  panel('Sync and backups','lock-keyhole',h,{mode:'sync'})
 }
+// Review covers personal data, grants, local positions and history, not the
+// independently animated camera. Refuse stale reviews rather than replace a
+// newer local edit with an older async merge result.
+function reviewState(x){return JSON.stringify([x.id,x.title,x.items,x.marks,x.positions,x.sources||[],x.localLinks||{},x.options||{},x.log||[]])}
 async function transfer(mode){
  if(activeJob)return
  let file=null
@@ -689,7 +696,8 @@ async function transfer(mode){
  exchangeToken=file?.token||null
  const ws=w
  const label=mode==='save'?'Export encrypted copy':mode==='load'?'Unlock and review':'Review sync'
- popup(label,'lock-keyhole','<p>'+esc(file?.title||ws.title)+'</p>'+field('password','Passphrase · at least 12 characters','','type="password" minlength="12" autocomplete="off" autofocus')+(mode==='save'?field('repeat','Confirm passphrase','','type="password" autocomplete="off"'):'')+'<div class="actions">'+action('unlock',label,'lock-keyhole','',true)+btn('cancel','Cancel')+'</div><p id="transferMessage"></p>','password')
+ const formatWarning=mode==='save'&&requiresV2(portable(ws))?'<p class="notice">This export includes conflict lineage (NEXUS/2). Update all devices before importing it; older versions cannot unlock this copy. Your existing encrypted files remain unchanged.</p>':''
+ popup(label,'lock-keyhole','<p>'+esc(file?.title||ws.title)+'</p>'+formatWarning+field('password','Passphrase · at least 12 characters','','type="password" minlength="12" autocomplete="off" autofocus')+(mode==='save'?field('repeat','Confirm passphrase','','type="password" autocomplete="off"'):'')+'<div class="actions">'+action('unlock',label,'lock-keyhole','',true)+btn('cancel','Cancel')+'</div><p id="transferMessage"></p>','password')
  A.unlock=async()=>{
   if(activeJob)return
   const pass=$('#password').value
@@ -708,28 +716,46 @@ async function transfer(mode){
    const found=spaces.find(s=>s.id===remote.id)
    if(mode==='exchange'&&remote.id!==ws.id)throw new Error('Switch to this workspace or use Import first.')
    const base=found?(remote.id===ws.id?ws:await db.get('space:'+remote.id)):{...blank(remote.title),id:remote.id}
-   const {result,stats}=merge(base,remote)
-   const title=mode==='exchange'?'Apply and update file':found?'Merge changes':'Import workspace'
-   popup('Review changes','shield-check','<h2 class="wrap">'+esc(remote.title)+'</h2><p>'+stats.added+' new  ·  '+stats.updated+' updated  ·  '+stats.conflicts+' conflict copies</p><p class="notice">'+(mode==='exchange'?'Writes the merged version back to your encrypted file and saves a recovery copy on this device.':'The original file remains untouched.')+'</p><div class="actions">'+action('applySync',title,'check','',true)+btn('cancel','Cancel')+'</div>','review')
+   const reviewed=reviewState(base)
+   const requireCurrent=async()=>{
+    if(w!==ws)throw new Error('Workspace changed during review. Reopen the file.')
+    if(base===ws){if(reviewState(ws)!==reviewed)throw new Error('Local workspace changed during review. Reopen the file.')}
+    else if(found){const latest=await db.get('space:'+remote.id);if(!latest||reviewState(latest)!==reviewed)throw new Error('Local workspace changed during review. Reopen the file.')}
+    else if(spaces.some(s=>s.id===remote.id))throw new Error('Workspace already exists. Reopen the file.')
+   }
+   const {result,stats}=await merge(base,remote);if(!msg.isConnected||w!==ws)return
+   await requireCurrent();if(!msg.isConnected||w!==ws)return
+   const sourceFormat=JSON.parse(file.text).format,upgrading=mode==='exchange'&&sourceFormat==='NEXUS/1'&&requiresV2(portable(result))
+   const title=upgrading?'Apply and upgrade file':mode==='exchange'?'Apply and update file':found?'Merge changes':'Import workspace'
+   const upgradeWarning=upgrading?'<p class="notice">This updates the selected encrypted file to NEXUS/2 so distinct conflict branches can be tracked. Older NEXUS versions cannot unlock the upgraded file. Update both devices first. This device saves an exact encrypted recovery copy before writing.</p>':''
+   popup('Review changes','shield-check','<h2 class="wrap">'+esc(remote.title)+'</h2><p>'+stats.added+' new  ·  '+stats.updated+' updated  ·  '+stats.conflicts+' conflict copies</p><p class="notice">'+(mode==='exchange'?'Writes the merged version back to your encrypted file and saves a recovery copy on this device.':'The original file remains untouched.')+'</p>'+upgradeWarning+'<div class="actions">'+action('applySync',title,'check','',true)+btn('cancel','Cancel')+'</div>','review')
    A.applySync=async()=>{
     if(activeJob||w!==ws)return
-    activeJob=true
+    activeJob=true;applyingSync=true
+    let fileCommitted=false
     try{
+     await requireCurrent()
      if(mode==='exchange'){
-      const text=await seal(portable(result),pass)
+      const text=await seal(portable(result),pass,{minimumFormat:sourceFormat})
+      await requireCurrent()
       await db.put('recovery:'+ws.id,file.text)
+      await requireCurrent()
       await call('commitExchange',{token:file.token,text})
+      fileCommitted=true
      }
-     if(!found)spaces.push({id:result.id,title:result.title})
+     await requireCurrent()
      if(base===ws){result.camera=ws.camera;result.sources=ws.sources;result.options=ws.options}
-     await activate(result)
+     // Activate rechecks the old workspace after its final local save and
+     // before switching. Append a new workspace only within this guard.
+     await activate(result,async()=>{await requireCurrent();if(!found)spaces.push({id:result.id,title:result.title})})
      await record(mode==='exchange'?'Synced':'Imported',result.title,null,false)
      toast('Workspace saved · '+stats.conflicts+' conflict copies')
     }catch(e){
      closeModal()
      if(mode==='exchange')await syncView()
+     if(fileCommitted)throw new Error('The shared file was updated, but local changes could not be safely applied. Reopen the file; the original encrypted recovery copy is available.')
      throw e
-    }finally{activeJob=false;A.applySync=null}
+    }finally{activeJob=false;applyingSync=false;A.applySync=null;if(!over())for(const e of $$('header,nav,footer,#panel,#mobile-tools,#map'))e.inert=false}
    }
   }finally{activeJob=false;msg.textContent=''}
  }

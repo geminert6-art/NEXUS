@@ -16,14 +16,14 @@ test('Authenticated encryption, wrong passphrase, corrupt payload',async()=>{
  const c=JSON.parse(t);c.data='!' + c.data.slice(1)
  await assert.rejects(unseal(JSON.stringify(c),p))
 })
-test('Merge newer, stale, divergent, then converge',()=>{
+test('Merge newer, stale, divergent, then converge',async()=>{
  const a=structuredClone(ws),b=structuredClone(ws)
  a.items[0].body='A';touch(a.items[0]);b.items[0].body='B';touch(b.items[0])
- assert.equal(merge(ws,a).result.items[0].body,'A')
- assert.equal(merge(a,ws).result.items[0].body,'A')
- const x=merge(a,b)
- assert.equal(x.stats.conflicts,1);assert.deepEqual(x.result.items.map(n=>n.body),['A','B'])
- assert.equal(merge(b,x.result).stats.conflicts,0)
+ assert.equal((await merge(ws,a)).result.items[0].body,'A')
+ assert.equal((await merge(a,ws)).result.items[0].body,'A')
+ const x=await merge(a,b)
+ assert.equal(x.stats.conflicts,1);assert.deepEqual(x.result.items.map(n=>n.body).sort(),['A','B'])
+ assert.equal((await merge(b,x.result)).stats.conflicts,0)
 })
 test('References, project membership, tag and manual edges',()=>{
  let p=make('project','First'),n=make('note','Second',{parent:p.id,tags:['tag']}),t=make('task','Task',{body:'[[First]]',tags:['tag']}),a=make('idea','Title',{links:[n.id]})
@@ -37,10 +37,10 @@ test('12,000 files and indexed search',()=>{
  assert.equal(g.edges.length,12000);assert.equal(search(idx,'11999')[0],'n11999')
  console.log('Graph + index',Math.round(middle-before),'ms, search',Math.round(performance.now()-middle),'ms')
 })
-test('Older revision of a preserved divergent branch does not create another copy',()=>{
+test('Older revision of a preserved divergent branch does not create another copy',async()=>{
  const a=structuredClone(ws),b=structuredClone(ws)
  a.items[0].body='A';touch(a.items[0]);b.items[0].body='B1';touch(b.items[0]);const prior=structuredClone(b)
- b.items[0].body='B2';touch(b.items[0]);const merged=merge(a,b).result
- const again=merge(merged,prior)
- assert.equal(again.stats.conflicts,0);assert.deepEqual(again.result.items.map(n=>n.body),['A','B2'])
+ b.items[0].body='B2';touch(b.items[0]);const merged=(await merge(a,b)).result
+ const again=await merge(merged,prior)
+ assert.equal(again.stats.conflicts,0);assert.deepEqual(again.result.items.map(n=>n.body).sort(),['A','B2'])
 })

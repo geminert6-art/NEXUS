@@ -84,29 +84,46 @@ for p in (5038,5584,5585):
 PY
 "$ADB" start-server;OWNED=1;[[ "$("$ADB" devices | sed '/^$/d')" == 'List of devices attached' ]]
 "$EMU" -avd NexusQA -port 5584 -accel on -gpu swiftshader -feature -Vulkan -no-window -no-audio -no-metrics -no-snapshot -wipe-data -no-boot-anim > "$W/emulator.log" 2>&1 & EMUPID=$!
+PHASE=boot-guest
 deadline=$((SECONDS+300)); while ((SECONDS<deadline));do kill -0 "$EMUPID";if [[ "$(timeout 5 "$ADB" -s emulator-5584 shell getprop sys.boot_completed 2>/dev/null |tr -d '\r')" == 1 ]] && timeout 8 "$ADB" -s emulator-5584 shell pm path android >/dev/null 2>&1;then break;fi;sleep 2;done
 [[ $(timeout 5 "$ADB" -s emulator-5584 shell getprop sys.boot_completed|tr -d '\r') == 1 ]]
+PHASE=boot-api-identity
 [[ $(timeout 5 "$ADB" -s emulator-5584 shell getprop ro.build.version.sdk|tr -d '\r') == 34 ]]
 [[ $(timeout 5 "$ADB" -s emulator-5584 shell getprop ro.product.cpu.abi|tr -d '\r') == x86_64 ]]
 [[ $(timeout 5 "$ADB" -s emulator-5584 shell getprop ro.kernel.qemu|tr -d '\r') == 1 ]]
+PHASE=boot-owned-guest
 [[ $("$ADB" devices | sed '/^List of devices attached/d;/^$/d' | awk '{print $1,$2}') == 'emulator-5584 device' ]]
+PHASE=boot-unlock
 "$ADB" -s emulator-5584 shell input keyevent 82
 "$ADB" -s emulator-5584 shell settings put global window_animation_scale 0
 "$ADB" -s emulator-5584 shell settings put global transition_animation_scale 0
+PHASE=boot-fixtures
 printf '## Native preview beacon\nSynthetic read-only Android fixture.\n' > "$W/Nexus native QA beacon.md"
 "$ADB" -s emulator-5584 push "$W/Nexus native QA beacon.md" '/sdcard/Download/Nexus native QA beacon.md'
 "$ADB" -s emulator-5584 shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file:///sdcard/Download/Nexus%20native%20QA%20beacon.md' >/dev/null
+node qa/android/exchange-fixtures.mjs write "$W"
+for name in 'Nexus QA base.nexus' 'Nexus QA remote.nexus';do
+ "$ADB" -s emulator-5584 push "$W/$name" "/sdcard/Download/$name"
+ "$ADB" -s emulator-5584 shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Download/${name// /%20}" >/dev/null
+done
+RECOVERY_SHA="$(sha256sum "$W/Nexus QA remote.nexus"|cut -d' ' -f1)"
+PHASE=boot-install
 "$ADB" -s emulator-5584 install out/NEXUS-Android.apk |grep -x Success
 "$ADB" -s emulator-5584 install "$W/qa.apk" |grep -x Success
 PHASE=instrumentation
-set +e;timeout 240 "$ADB" -s emulator-5584 shell am instrument -w -r --no-test-api-access io.nexus.atlas.qa/.NativeQualification > "$W/test.log" 2>&1; status=$?;set -e
+set +e;timeout 240 "$ADB" -s emulator-5584 shell am instrument -w -r --no-test-api-access -e recoverySha "$RECOVERY_SHA" io.nexus.atlas.qa/.NativeQualification > "$W/test.log" 2>&1; status=$?;set -e
 "$ADB" -s emulator-5584 pull '/sdcard/Download/Nexus native QA beacon.md' "$W/readback.md" >/dev/null;cmp "$W/Nexus native QA beacon.md" "$W/readback.md"
 python3 - "$W/test.log" "$status" "$REPORT/summary.json" <<'PY'
 import json,os,re,sys,pathlib
-log=pathlib.Path(sys.argv[1]).read_text(errors='replace');required=['real-webview-ready','rendered-pixels','atlas-touch','note-edit','activity-relaunch-persistence','real-saf-cancel','real-saf-select-preview','native-revocation','compatibility-canvas'];observed=re.findall(r'^INSTRUMENTATION_STATUS: nexus_check=([a-z-]+)\s*$',log,re.M);codes=re.findall(r'^INSTRUMENTATION_CODE: (-?\d+)\s*$',log,re.M);passed=int(sys.argv[2])==0 and observed==required and codes==['-1'] and 'INSTRUMENTATION_RESULT: failure=' not in log
+log=pathlib.Path(sys.argv[1]).read_text(errors='replace');required=['real-webview-ready','rendered-pixels','atlas-touch','note-edit','activity-relaunch-persistence','real-saf-cancel','real-saf-select-preview','native-revocation','compatibility-canvas','native-v1-import','native-v2-upgrade-recovery','native-v2-reopen'];observed=re.findall(r'^INSTRUMENTATION_STATUS: nexus_check=([a-z-]+)\s*$',log,re.M);codes=re.findall(r'^INSTRUMENTATION_CODE: (-?\d+)\s*$',log,re.M);passed=int(sys.argv[2])==0 and observed==required and codes==['-1'] and 'INSTRUMENTATION_RESULT: failure=' not in log
 failure=re.findall(r'^INSTRUMENTATION_RESULT: failure=([a-z-]{1,40}:[A-Za-z0-9_]{1,80})\s*$',log,re.M)
 report={'source':os.environ['GITHUB_SHA'],'passed':passed,'failure':failure[0] if len(failure)==1 else None,'checks':observed,'expected':required,'instrumentationExit':int(sys.argv[2]),'resultCode':codes[-1] if codes else None,'fixtureUnchanged':True,'appSha256':os.environ['NEXUS_APP_SHA'],'testSha256':os.environ['NEXUS_QA_SHA'],'api':34,'abi':'x86_64','hardwareKvm':True,'noAppPermissionRequests':True,'matchingVerifiedSigner':True,'apkAlignmentVerified':True}
 pathlib.Path(sys.argv[3]).write_text(json.dumps(report,indent=2));print(json.dumps(report));raise SystemExit(0 if passed else 1)
 PY
+"$ADB" -s emulator-5584 pull '/sdcard/Download/Nexus QA remote.nexus' "$W/remote-result.nexus" >/dev/null;node qa/android/exchange-fixtures.mjs verify "$W"
+python3 - "$REPORT/summary.json" <<'PY2'
+import json,sys,pathlib
+p=pathlib.Path(sys.argv[1]);s=json.loads(p.read_text());s['nativeV2PayloadIndependentlyDecrypted']=True;p.write_text(json.dumps(s,indent=2))
+PY2
 git diff --exit-code;git diff --cached --exit-code
 PHASE=complete

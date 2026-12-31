@@ -96,7 +96,9 @@ class InstalledQualification {
    phase="picker-select-link";Button("Link file",true);phase="picker-select-dialog";Picker("file",fixture);phase="picker-select-grant";WaitGrant(fixture);phase="picker-select-title";VisibleText("Nexus UIA beacon.md");phase="picker-select-preview";VisibleText("Native UIA preview beacon");Mark("installed-native-select-preview");
    phase="revoke-button";Button("Disconnect");phase="revoke-confirm";Button("Disconnect");phase="revoke-result";VisibleText("Local sources");WaitGrant(null);Require(File.ReadAllText(fixture)==original,"Original fixture changed");Mark("installed-native-revocation");
    phase="restart";Stop(true);Start();Button("Universal search");Fill("Search","Native installed persistence");Button("Native installed persistence",true);VisibleText("Synthetic installed note body.");Mark("installed-graceful-restart-persistence");
-   string baseFile=Path.Combine(work,"Nexus QA base.nexus"),remoteFile=Path.Combine(work,"Nexus QA remote.nexus"),recovery=Path.Combine(work,"native-recovery.nexus");
+   // Verify the application's actual suggested recovery filename in the same
+   // owned fixture folder (modern Save dialog may preserve its suggested name).
+   string baseFile=Path.Combine(work,"Nexus QA base.nexus"),remoteFile=Path.Combine(work,"Nexus QA remote.nexus"),recovery=Path.Combine(work,"Native exchange fixture-recovery.nexus");
    Require(File.Exists(baseFile)&&File.Exists(remoteFile)&&!File.Exists(recovery),"Synthetic exchange fixtures absent or recovery exists");
    byte[] baseBytes=File.ReadAllBytes(baseFile),remoteBytes=File.ReadAllBytes(remoteFile);
    phase="native-v1-import-close";Button("close");phase="native-v1-import-sync";Button("Sync and backups");phase="native-v1-import-menu";Button("Import or merge",true);phase="native-v1-import-picker";Picker("file",baseFile);phase="native-v1-import-password";Password();phase="native-v1-import-unlock";Button("Unlock and review");phase="native-v1-import-review";Button("Import workspace");

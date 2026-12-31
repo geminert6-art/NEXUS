@@ -90,7 +90,23 @@ public final class NativeQualification extends Instrumentation {
     void openTransfer(String kind,String file)throws Exception{
         String prefix=phase;
         phase=prefix+"-open-sync";button("header [data-a=sync]");phase=prefix+"-open-picker";button("#panel [data-a=transfer][data-k="+kind+"]");phase=prefix+"-choose";actualFile(file);
-        phase=prefix+"-password";fill("#password",exchangePass);phase=prefix+"-unlock";button("#modal [data-a=unlock]");phase=prefix+"-review";until("!!document.querySelector('#modal [data-a=applySync]')");
+        phase=prefix+"-password";fill("#password",exchangePass);require("true".equals(js("document.querySelector('#password')?.value==="+JSONObject.quote(exchangePass))),"Synthetic password value mismatch");
+        if(kind.equals("exchange"))require("true".equals(js("document.querySelector('#modal')?.textContent.includes("+JSONObject.quote(file)+")")),"Unexpected selected exchange document");
+        phase=prefix+"-unlock";button("#modal [data-a=unlock]");phase=prefix+"-review";
+        // Actual encrypted review may take longer under emulated rendering.
+        // Observe the real UI and report only bounded error categories.
+        long end=SystemClock.elapsedRealtime()+45000;boolean working=false;
+        while(SystemClock.elapsedRealtime()<end){
+            String state=js("(()=>{if(document.querySelector('#modal [data-a=applySync]'))return 'ready';const x=document.querySelector('#toast');const t=x&&!x.hidden?x.textContent:'';if(t.includes('Cannot unlock'))return 'wrong-pass';if(t.includes('Switch to this workspace'))return 'wrong-workspace';if(t.includes('Invalid conflict lineage'))return 'lineage';if(t.includes('workspace changed during review'))return 'stale-local';if(t.includes('Invalid workspace'))return 'invalid-workspace';if(t.includes('Use at least'))return 'short-pass';if(t.includes('Too many concurrent'))return 'head-limit';if(t.includes('Error')||t.includes('failed')||t.includes('unavailable'))return 'other-error';return document.querySelector('#transferMessage')?.textContent.includes('Working locally')?'working':'idle'})()");
+            if("\"ready\"".equals(state))return;
+            if("\"working\"".equals(state))working=true;
+            else if(!"\"idle\"".equals(state)){
+                String detail=state.replace("\"","");if(detail.matches("[a-z-]{1,25}"))phase=prefix+"-review-"+detail;
+                throw new IllegalStateException("Actual encrypted review refused");
+            }
+            SystemClock.sleep(250);
+        }
+        phase=prefix+"-review-"+(working?"timed-out":"not-started");throw new IllegalStateException("Actual encrypted review did not arrive");
     }
     void finishActivity(){if(activity!=null){Activity old=activity;runOnMainSync(old::finish);waitForIdleSync();activity=null;web=null;SystemClock.sleep(700);}}
     @Override public void onStart(){

@@ -1,10 +1,10 @@
-# NEXUS · personal edition 1.0.2
+# NEXUS · personal edition 1.1.0-rc1
 
 NEXUS puts your notes, projects, tasks, ideas and chosen device resources on one interactive star map. It uses a single local application bundle with two native hosts. The package is a personal release candidate. Use the sample workspace to check your device before relying on it for important work.
 
 ## Open-source release
 
-This is the public source for NEXUS 1.0.2, a local-first developer
+This is the public source for NEXUS 1.1.0-rc1, a local-first developer
 release candidate for Windows and Android. Original NEXUS code is
 licensed under [Apache-2.0](LICENSE); bundled dependencies retain their
 own [licenses and notices](THIRD_PARTY_NOTICES.md).

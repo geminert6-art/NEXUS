@@ -65,7 +65,9 @@ class Picker {
      if(edit==null)edit=Find(dialog,new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Edit),new OrCondition(new PropertyCondition(AutomationElement.NameProperty,"File name:"),new PropertyCondition(AutomationElement.NameProperty,"File name"))));
      if(edit==null||!edit.TryGetCurrentPattern(ValuePattern.Pattern,out val))throw new Exception("Native filename field absent");
     }
-    var filename=(ValuePattern)val;filename.SetValue(args[2]);if(!String.Equals(filename.Current.Value,args[2],StringComparison.OrdinalIgnoreCase))throw new Exception("Native filename value mismatch");
+    var filename=(ValuePattern)val;edit.SetFocus();filename.SetValue(args[2]);if(!String.Equals(filename.Current.Value,args[2],StringComparison.OrdinalIgnoreCase))throw new Exception("Native filename value mismatch");
+    // Commit edited filename before invoking the default native action.
+    if(kind=="save")Key(dialogHandle,pid,"{TAB}");
     var open=Find(dialog,new PropertyCondition(AutomationElement.AutomationIdProperty,"1"));if(open==null)throw new Exception("Native picker control absent");open.SetFocus();Key(dialogHandle,pid,"{ENTER}");
    } else throw new Exception("Unknown test operation");
    var closed=DateTime.UtcNow.AddSeconds(10);while(dialogHandle!=IntPtr.Zero&&IsWindowVisible(dialogHandle)&&DateTime.UtcNow<closed)Thread.Sleep(150);

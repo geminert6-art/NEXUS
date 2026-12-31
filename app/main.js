@@ -623,7 +623,7 @@ function toggle(key,label,description){
  return `<div class="block between"><div class="flex"><h3>${esc(label)}</h3><p>${esc(description)}</p></div><button class="switch" role="switch" aria-label="${esc(label)}" aria-checked="${w.options[key]}" data-a="option" data-k="${key}"></button></div>`
 }
 function settings(){
- const h='<h1>Settings</h1><p>'+esc(w.title)+'  ·  '+platform+'  ·  NEXUS 1.0.2</p>'+cap('Workspace')+
+ const h='<h1>Settings</h1><p>'+esc(w.title)+'  ·  '+platform+'  ·  NEXUS 1.1.0-rc1</p>'+cap('Workspace')+
  list(item('spaces','','layers','Workspaces',spaces.length+' local workspace'+(spaces.length===1?'':'s'))+item('sources','','hard-drive','Local sources',w.sources.length+' connected')+item('sync','','lock-keyhole','Sync and backups','Encrypted workspace files')+item('archiveView','','archive','Archive','Restore hidden stars'))+
  cap('Appearance')+toggle('motion','Orbital movement','Animate stars and camera transitions.')+toggle('labels','Star labels','Show names on the map.')+toggle('automatic','Automatic connections','Connect shared tags and [[references]].')+toggle('showDone','Completed tasks','Keep finished tasks visible on the map.')+
  select('quality','Visual quality',[['auto','Adaptive'],['low','Battery saver'],['high','High detail']],w.options.quality)+

@@ -71,6 +71,7 @@ if($LASTEXITCODE){
 }
 node qa/android/exchange-fixtures.mjs write $work
 if($LASTEXITCODE){throw 'Synthetic exchange fixtures failed'}
+$expectedRecovery=(Get-FileHash "$work\Nexus QA remote.nexus").Hash.ToLowerInvariant()
 $installedQA=Join-Path $work 'InstalledQualification.exe'
 & $csc -nologo -noconfig '-nostdlib+' -langversion:7.2 -platform:x64 "-out:$installedQA" @refs @uia qa\windows\InstalledQualification.cs
 if($LASTEXITCODE){throw 'Installed UI Automation driver compile failed'}
@@ -94,6 +95,15 @@ if($installedExit -ne 0){
  Copy-Item "$out\Microsoft.Web.WebView2.Core.dll","$out\Microsoft.Web.WebView2.WinForms.dll","$out\WebView2Loader.dll" $diag
  & $csc -nologo -noconfig '-nostdlib+' -langversion:7.2 -platform:x64 -target:exe '-main:Nexus.StartupProbe' '-win32icon:windows/nexus.ico' "-out:$diag\StartupProbe.exe" @refs @files qa\windows\StartupProbe.cs
  if($LASTEXITCODE){throw 'Host-source startup probe compile failed'}
+ if((Test-Path "$work\remote-result.nexus") -and (Test-Path "$work\summary.json")){
+  # Only the fresh owned synthetic runner profile from the now-closed installed
+  # app. Independently verify its persisted encrypted backup, not a new profile.
+  Remove-Item Env:WEBVIEW2_USER_DATA_FOLDER -ErrorAction SilentlyContinue
+  Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
+  $rp=Start-Process -FilePath "$diag\StartupProbe.exe" -ArgumentList $expectedRecovery -PassThru -NoNewWindow
+  if(!$rp.WaitForExit(45000)){Stop-Process -Id $rp.Id -Force;Write-Output 'Same-profile recovery probe timed out'}
+  elseif($rp.ExitCode -eq 0){$partial=Get-Content "$work\summary.json" -Raw|ConvertFrom-Json -AsHashtable;$partial.nativeRecoveryStoredVerified=$true;$partial|ConvertTo-Json -Depth 5|Set-Content "$work\summary.json"}
+ }
  $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $diag 'Profile'
  Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
  $dp=Start-Process -FilePath "$diag\StartupProbe.exe" -PassThru -NoNewWindow

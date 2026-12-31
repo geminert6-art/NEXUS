@@ -151,8 +151,16 @@ public final class NativeQualification extends Instrumentation {
                 if(!"\"waiting\"".equals(state)){phase="native-v2-apply-"+state.replace("\"","");throw new IllegalStateException("Actual encrypted apply refused");}
                 SystemClock.sleep(250);
             }
-            require(merged,"Actual encrypted merge did not complete");
-            phase="native-v2-recovery-hash";js("window.qaRecoverySha=null;import('./storage.js').then(async d=>{let t=await d.get('recovery:'+NexusState.ws.id);let b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));window.qaRecoverySha=[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')})");until("window.qaRecoverySha==="+JSONObject.quote(recoverySha));mark("native-v2-upgrade-recovery");
+            require(merged,"Actual encrypted merge did not complete");mark("native-v2-apply");
+            phase="native-v2-recovery-read";
+            // Read the already-committed actual IndexedDB recovery independently;
+            // avoid relative module import resolution from evaluateJavascript.
+            js("window.qaRecovery=null;(()=>{const r=indexedDB.open('nexus-atlas',1);r.onerror=()=>window.qaRecovery={state:'db-error'};r.onsuccess=()=>{const d=r.result;try{const t=d.transaction('local','readonly'),q=t.objectStore('local').get('recovery:'+NexusState.ws.id);q.onsuccess=()=>window.qaRecovery=typeof q.result==='string'?{state:'ready',text:q.result}:{state:'missing'};q.onerror=()=>window.qaRecovery={state:'read-error'};t.oncomplete=()=>d.close();t.onabort=()=>d.close()}catch(e){d.close();window.qaRecovery={state:'read-error'}}}})()");
+            until("window.qaRecovery!==null");JSONObject recovery=new JSONObject(js("window.qaRecovery"));
+            String rs=recovery.optString("state","unknown");if(!"ready".equals(rs)){phase="native-v2-recovery-"+(rs.matches("[a-z-]{1,20}")?rs:"unknown");throw new IllegalStateException("Durable recovery record unavailable");}
+            phase="native-v2-recovery-hash";String expected=recoverySha;require(expected!=null&&expected.matches("[a-f0-9]{64}"),"Synthetic expected recovery digest missing");
+            byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest(recovery.getString("text").getBytes(java.nio.charset.StandardCharsets.UTF_8));StringBuilder hx=new StringBuilder();for(byte v:digest)hx.append(String.format(java.util.Locale.ROOT,"%02x",v&255));
+            js("window.qaRecovery=null");require(hx.toString().equals(expected),"Recovery digest mismatch");mark("native-v2-upgrade-recovery");
             phase="native-v2-reopen";openTransfer("exchange","Nexus QA remote.nexus");until("document.querySelector('#modal [data-a=applySync]')?.textContent.includes('Apply and update file')");button("#modal [data-a=cancel]");mark("native-v2-reopen");
             phase="compatibility";finishActivity();launch(true,"Native branch fixture",2);int[] layer={0};runOnMainSync(()->layer[0]=web.getLayerType());require(layer[0]==View.LAYER_TYPE_SOFTWARE,"Compatibility layer not installed");until("NexusState.scene.stats.renderer==='Canvas 2D'");mark("compatibility-canvas");
             out.putString("result","NEXUS native qualification passed");finishActivity();finish(Activity.RESULT_OK,out);

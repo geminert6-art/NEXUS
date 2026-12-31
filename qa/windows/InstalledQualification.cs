@@ -46,6 +46,21 @@ class InstalledQualification {
   System.Windows.Forms.SendKeys.SendWait(exchangePass);
  }
  static void WaitUntil(Func<bool> check,int seconds=20){var end=DateTime.UtcNow.AddSeconds(seconds);while(DateTime.UtcNow<end){if(check())return;Thread.Sleep(200);}throw new InvalidOperationException("Expected synthetic file state not observed");}
+ static void WaitRecovery(string path){
+  var end=DateTime.UtcNow.AddSeconds(20);
+  while(DateTime.UtcNow<end){
+   if(File.Exists(path))return;
+   try{var root=Root();if(root!=null)foreach(AutomationElement e in root.FindAll(TreeScope.Descendants,Condition.TrueCondition)){
+    var t=e.Current.Name??"";
+    if(t.Contains("Access to the path")||t.Contains("Cannot write")){phase="native-v2-recovery-write-error";throw new InvalidOperationException("Native save reported access failure");}
+    if(t.Contains("Could not find a part of the path")){phase="native-v2-recovery-path-error";throw new InvalidOperationException("Native save reported path error");}
+   }}catch(ElementNotAvailableException){}catch(System.Runtime.InteropServices.COMException){}
+   Thread.Sleep(200);
+  }
+  string fallback="Native exchange fixture-recovery.nexus";
+  Console.WriteLine("recoveryDiagnostic="+(File.Exists(path+".nexus")?"extra-extension":File.Exists(Path.Combine(work,fallback))?"default-in-work":File.Exists(Path.Combine(Environment.CurrentDirectory,fallback))?"default-in-checkout":"expected-file-absent"));
+  throw new InvalidOperationException("Expected synthetic recovery file not observed");
+ }
  static void VisibleText(string s){Wait(x=>!x.Current.IsOffscreen&&Name(x,s,true));}
  static void Start(){app=Process.Start(new ProcessStartInfo(binary){UseShellExecute=false});Wait(x=>x.Current.ControlType==ControlType.Button&&Name(x,"Create a star"),35);}
  static void Stop(bool graceful){
@@ -90,7 +105,7 @@ class InstalledQualification {
    phase="native-v1-import-applied";Button("Universal search");Fill("Search","Native branch fixture");Button("Native branch fixture",true);VisibleText("Synthetic base revision");Mark("installed-v1-import");
    phase="native-v2-divergent-edit";Button("Edit");Fill("Markdown","Native local divergent content");Button("Done");VisibleText("Native local divergent content");Button("close");
    phase="native-v2-upgrade";Button("Sync and backups");Button("Sync with file",true);Picker("file",remoteFile);Password();Button("Review sync");Button("Apply and upgrade file");WaitUntil(()=>File.ReadAllText(remoteFile).StartsWith("{\"format\":\"NEXUS/2\","));File.Copy(remoteFile,Path.Combine(work,"remote-result.nexus"));Mark("installed-v2-upgrade");
-   phase="native-v2-recovery-open-sync";Button("Sync and backups");phase="native-v2-recovery-button";Button("Save recovery copy",true);phase="native-v2-recovery-dialog";Picker("save",recovery);phase="native-v2-recovery-file";WaitUntil(()=>File.Exists(recovery));phase="native-v2-recovery-bytes";Require(File.ReadAllBytes(recovery).SequenceEqual(remoteBytes),"Recovery bytes do not match original shared file");Require(File.ReadAllBytes(baseFile).SequenceEqual(baseBytes),"Read-only base fixture changed");Mark("installed-v2-recovery");
+   phase="native-v2-recovery-open-sync";Button("Sync and backups");phase="native-v2-recovery-button";Button("Save recovery copy",true);phase="native-v2-recovery-dialog";Picker("save",recovery);phase="native-v2-recovery-file";WaitRecovery(recovery);phase="native-v2-recovery-bytes";Require(File.ReadAllBytes(recovery).SequenceEqual(remoteBytes),"Recovery bytes do not match original shared file");Require(File.ReadAllBytes(baseFile).SequenceEqual(baseBytes),"Read-only base fixture changed");Mark("installed-v2-recovery");
    phase="native-v2-reopen";byte[] upgraded=File.ReadAllBytes(remoteFile);Button("Sync with file",true);Picker("file",remoteFile);Password();Button("Review sync");VisibleText("Apply and update file");Button("cancel");Require(File.ReadAllBytes(remoteFile).SequenceEqual(upgraded),"V2 changed during canceled review");File.Copy(remoteFile,Path.Combine(work,"remote-result.nexus"),true);Mark("installed-v2-reopen");
    Stop(true);phase="complete";return 0;
   }catch(Exception ex){Console.WriteLine("installedUIFailure="+phase+":"+ex.GetType().Name);return 1;}

@@ -14,6 +14,10 @@ binaries or private signing keys. See [BUILD.md](BUILD.md) for reproducible
 build instructions and [docs/VERIFICATION.md](docs/VERIFICATION.md) for
 the precise test results and remaining native-device limitations.
 
+## Development-only creative project reference
+
+This checkout adds the first optional Geminert6 Suite integration. Use **Create star → Import creative project** to select a `.g6project` file, review its manifest and add a reference. Re-select the matching manifest later with **Locate this revision**. Metadata travels with encrypted NEXUS workspaces; OS file permissions and media do not. This is a manifest index, not a creative editor or a full package-integrity verifier. **No new native release is claimed.** See [Creative project reference documentation](docs/CREATIVE_PROJECTS.md) for the supported profile, test evidence and outstanding physical-device validation.
+
 ## Install
 
 - **Windows** — Use `NEXUS-Setup-x64.exe` on 64-bit Windows 10 or 11 with .NET Framework 4.8 and a current Microsoft Edge WebView2 Runtime. Check the file against SHA256SUMS.txt. The installer is unsigned and installs under your user account. If the required runtime is unavailable, use Microsoft's official WebView2 distribution. Launch NEXUS from Start. The installer does not fetch dependencies.

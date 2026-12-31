@@ -1,4 +1,5 @@
 import {uid,touch} from './model.js'
+import {projectMetadata} from './creative.js'
 const enc=new TextEncoder(),dec=new TextDecoder(),limit=24*1024*1024
 function b64(b){let s='';for(let i=0;i<b.length;i+=24576)s+=String.fromCharCode(...b.subarray(i,i+24576));return btoa(s)}
 function un64(s){const str=atob(s),b=new Uint8Array(str.length);for(let i=0;i<b.length;i++)b[i]=str.charCodeAt(i);return b}
@@ -16,6 +17,8 @@ export async function seal(data,password){
  return text
 }
 const valid=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id)
+const point=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Math.abs(p.x)<1e9&&Math.abs(p.y)<1e9
+const camera=p=>point(p)&&Number.isFinite(p.z)&&p.z>=.012&&p.z<=90
 function check(d){
  const bad=()=>{throw new Error('Invalid workspace data.')}
  if(!d||!valid(d.id)||typeof d.title!=='string'||!Array.isArray(d.items)||!Array.isArray(d.marks)||!d.positions||d.items.length>40000)bad()
@@ -27,10 +30,10 @@ function check(d){
  for(const n of d.items){
   if(!['note','idea','task','project'].includes(n.type)||!Array.isArray(n.tags)||!n.tags.every(x=>typeof x==='string')||!Array.isArray(n.links)||!n.links.every(valid)||typeof n.body!=='string'||(n.parent&&!valid(n.parent))||!['done','open','doing'].includes(n.status)||typeof n.due!=='string')bad()
  }
- const point=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Math.abs(p.x)<1e9&&Math.abs(p.y)<1e9
- for(const m of d.marks)if(!point(m.camera)||!Number.isFinite(m.camera.z)||m.camera.z<.012||m.camera.z>90)bad()
+ for(const m of d.marks)if(!camera(m.camera))bad()
  for(const [k,p] of Object.entries(d.positions))if(!valid(k)||!point(p))bad()
- return d
+ for(const n of d.items)if(Object.hasOwn(n,'creative')){if(n.type!=='project')bad();projectMetadata(n.creative)}
+ return portable(d)
 }
 export async function unseal(text,password){
  if(typeof text!=='string'||text.length>limit)throw new Error('Choose a .nexus file under 24 MB.')
@@ -43,9 +46,33 @@ export async function unseal(text,password){
  }catch(e){throw new Error('Cannot unlock this workspace. Check the passphrase and file.')}
  return check(JSON.parse(dec.decode(payload)))
 }
+const itemFields=['id','type','title','body','tags','parent','status','due','links','history','rev']
+const markFields=['id','title','history','rev']
+const select=(o,fields)=>Object.fromEntries(fields.filter(k=>Object.hasOwn(o,k)).map(k=>[k,o[k]]))
+// Optional generated metadata may be absent in old workspaces. Keep legitimate
+// scalar values but never carry arbitrary nested objects under these keys.
+const timestamp=v=>Number.isSafeInteger(v)&&v>=0&&v<=8640000000000000
+function generated(o,dates,flags){
+ const result={}
+ for(const k of dates)if(Object.hasOwn(o,k)&&timestamp(o[k]))result[k]=o[k]
+ for(const k of flags)if(Object.hasOwn(o,k)&&typeof o[k]==='boolean')result[k]=o[k]
+ return result
+}
+function position(p,withZoom=false){
+ if(!(withZoom?camera(p):point(p)))throw new Error('Invalid workspace position.')
+ return withZoom?{x:p.x,y:p.y,z:p.z}:{x:p.x,y:p.y}
+}
+function portableItem(n,allowed){
+ const selected={...select(n,itemFields),...generated(n,['created','updated'],['pinned','starter','archived'])}
+ if(Object.hasOwn(selected,'parent')&&selected.parent!==''&&!valid(selected.parent))delete selected.parent
+ selected.links=n.links.filter(k=>allowed.has(k))
+ if(n.type==='project'&&Object.hasOwn(n,'creative'))selected.creative=projectMetadata(n.creative)
+ // Allowlisted card fields never carry a token, URI, path or availability bit.
+ return selected
+}
 export function portable(w){
  const allowed=new Set(w.items.map(n=>n.id))
- return {id:w.id,title:w.title,items:w.items.map(n=>({...n,links:n.links.filter(k=>allowed.has(k))})),marks:w.marks,positions:Object.fromEntries(Object.entries(w.positions).filter(([k])=>allowed.has(k)))}
+ return {id:w.id,title:w.title,items:w.items.map(n=>portableItem(n,allowed)),marks:w.marks.map(m=>({...select(m,markFields),...generated(m,['updated'],['archived']),camera:position(m.camera,true)})),positions:Object.fromEntries(Object.entries(w.positions).filter(([k])=>allowed.has(k)).map(([k,p])=>[k,position(p)]))}
 }
 // Resolve by revision ancestry. Preserve both variants when branches diverge.
 export function merge(w,remote){
@@ -58,6 +85,13 @@ export function merge(w,remote){
    if(!n){
     result[field].push(other);stats.added++
     if(remote.positions[other.id])result.positions[other.id]=remote.positions[other.id]
+   }else if(field==='items'&&(n.creative||other.creative)&&
+     JSON.stringify(n.creative&&[n.creative.projectId,n.creative.revisionId,n.creative.fingerprint])!==JSON.stringify(other.creative&&[other.creative.projectId,other.creative.revisionId,other.creative.fingerprint])){
+    // Preserve creative identity even if an encrypted workspace supplied a
+    // conflicting record under the same NEXUS ID/revision. Never auto-replace.
+    if(result.items.some(c=>c.id!==n.id&&c.history.includes(other.rev)&&JSON.stringify(c.creative)===JSON.stringify(other.creative)))continue
+    other.id=uid();other.title+=' (creative conflict copy)';other.archived=false
+    result.items.push(touch(other));stats.conflicts++
    }else if(n.rev===other.rev||n.history.includes(other.rev))continue
    else if(other.history.includes(n.rev)){
     if(field==='items')other.links.push(...n.links.filter(id=>!valid(id)))
@@ -65,7 +99,13 @@ export function merge(w,remote){
     if(remote.positions[other.id])result.positions[other.id]=remote.positions[other.id]
    }else{
     stats.conflicts++;other.id=uid();other.title+=' (conflict copy)';other.archived=false
-    result[field].push(touch(other));n.history=[...new Set([other.history[0],...n.history])].slice(0,80);touch(n)
+    result[field].push(touch(other));
+    // Remember both branch ancestries, including delayed older revisions.
+    const ancestry=[other.history[0]]
+    for(let i=0;i<Math.max(n.history.length,other.history.length-1);i++){
+     if(n.history[i])ancestry.push(n.history[i]);if(other.history[i+1])ancestry.push(other.history[i+1])
+    }
+    n.history=[...new Set(ancestry)].slice(0,79);touch(n)
    }
   }
  }

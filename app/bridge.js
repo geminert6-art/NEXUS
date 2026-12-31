@@ -115,3 +115,32 @@ export async function scan(h,root,excerpts){
  for(const [k,v] of next)handles.set(k,v)
  return result
 }
+
+// One explicitly picked object; neither path nor native token is saved.
+export async function pickCreative(){
+ if(platform!=='Browser'){
+  const selected=await call('pickCreative')
+  if(!selected)return null
+  const token=selected.token
+  return {size:selected.size,
+   async read(offset,count){
+    const bytes=new Uint8Array(count)
+    for(let p=0;p<count;p+=1<<20){
+     const want=Math.min(1<<20,count-p),b=un64(await call('creativeRange',{token,offset:offset+p,count:want}))
+     if(b.length!==want)throw new Error('Selected file is unavailable.')
+     bytes.set(b,p)
+    }
+    return bytes
+   },
+   close:()=>call('creativeClose',{token}),handoff:()=>call('creativeHandOff',{token})}
+ }
+ return new Promise((res,rej)=>{
+  const i=document.createElement('input');i.type='file';i.accept='.g6project';i.oncancel=()=>res(null)
+  i.onchange=()=>{
+   const f=i.files[0];if(!f)return res(null)
+   if(!/\.g6project$/i.test(f.name))return rej(new Error('Choose a .g6project file.'))
+   res({size:f.size,read:async (offset,count)=>new Uint8Array(await f.slice(offset,offset+count).arrayBuffer()),close:async()=>{}})
+  }
+  i.click()
+ })
+}

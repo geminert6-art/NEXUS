@@ -37,3 +37,10 @@ test('12,000 files and indexed search',()=>{
  assert.equal(g.edges.length,12000);assert.equal(search(idx,'11999')[0],'n11999')
  console.log('Graph + index',Math.round(middle-before),'ms, search',Math.round(performance.now()-middle),'ms')
 })
+test('Older revision of a preserved divergent branch does not create another copy',()=>{
+ const a=structuredClone(ws),b=structuredClone(ws)
+ a.items[0].body='A';touch(a.items[0]);b.items[0].body='B1';touch(b.items[0]);const prior=structuredClone(b)
+ b.items[0].body='B2';touch(b.items[0]);const merged=merge(a,b).result
+ const again=merge(merged,prior)
+ assert.equal(again.stats.conflicts,0);assert.deepEqual(again.result.items.map(n=>n.body),['A','B2'])
+})

@@ -1,0 +1,3 @@
+# Preserve byte-exact format fixtures on Windows runners.
+tests/creative-fixtures/index.json text eol=lf
+*.g6project -text

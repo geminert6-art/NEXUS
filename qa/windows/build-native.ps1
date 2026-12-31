@@ -1,0 +1,49 @@
+$ErrorActionPreference='Stop'
+if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -ine 'geminert6-art/NEXUS' -or $env:GITHUB_ACTOR -ne $env:GITHUB_REPOSITORY_OWNER -or ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -and !($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -eq 'refs/heads/fix/native-qualification-and-integrity'))){throw 'Hosted owner-dispatched qualification only'}
+if((git rev-parse HEAD) -ne $env:GITHUB_SHA){throw 'Unexpected source revision'}
+$root=(Get-Location).Path
+$work=Join-Path $env:RUNNER_TEMP 'nexus-native-windows'
+if(Test-Path $work){throw 'Choose fresh workspace'}
+New-Item -ItemType Directory $work | Out-Null
+$package=Join-Path $work 'webview.zip'
+Invoke-WebRequest -Uri 'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3405.78/microsoft.web.webview2.1.0.3405.78.nupkg' -OutFile $package
+if((Get-FileHash $package -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd035807b2aaba871e8c014759626f566e96934e6ce6f0587056ee81d5228c373'){throw 'WebView2 SDK checksum mismatch'}
+Expand-Archive $package (Join-Path $work 'sdk')
+$sdk=Join-Path $work 'sdk'
+$vs=& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -property installationPath
+$csc=Join-Path $vs 'MSBuild\Current\Bin\Roslyn\csc.exe'
+$ref="${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8"
+if(!(Test-Path $csc) -or !(Test-Path $ref)){throw 'Compiler or net48 references missing'}
+$out=Join-Path $root 'out\win'; New-Item -ItemType Directory $out -Force|Out-Null
+$refs=@('mscorlib','System','System.Core','System.Drawing','System.Windows.Forms','System.Web.Extensions')|ForEach-Object {"-r:$ref\$_.dll"}
+$wv=@("$sdk\lib\net462\Microsoft.Web.WebView2.Core.dll","$sdk\lib\net462\Microsoft.Web.WebView2.WinForms.dll")
+$wv|ForEach-Object {Copy-Item $_ $out}; Copy-Item "$sdk\runtimes\win-x64\native\WebView2Loader.dll" $out
+$refs+=($wv|ForEach-Object {"-r:$_"})
+$files=@(Get-ChildItem windows\*.cs|ForEach-Object FullName)
+& $csc -nologo -noconfig '-nostdlib+' -langversion:7.2 -platform:x64 -optimize+ -target:winexe '-win32icon:windows/nexus.ico' "-out:$out\NEXUS.exe" @refs @files
+if($LASTEXITCODE){throw 'Windows compiler failed'}
+Copy-Item app "$out\app" -Recurse
+$catalog=Join-Path $work 'TestCatalog.exe'
+& $csc -nologo -noconfig '-nostdlib+' -langversion:7.2 -platform:x64 "-out:$catalog" @refs windows\Catalog.cs tests\TestCatalog.cs
+if($LASTEXITCODE){throw 'Catalog test compile failed'}
+& $catalog
+if($LASTEXITCODE){throw 'Native catalog test failed'}
+$picker=Join-Path $work 'Picker.exe'
+$uia=@('UIAutomationClient','UIAutomationTypes','WindowsBase') | ForEach-Object {"-r:$ref\$_.dll"}
+& $csc -nologo -noconfig '-nostdlib+' -langversion:7.2 -platform:x64 "-out:$picker" @refs @uia qa\windows\Picker.cs
+if($LASTEXITCODE){throw 'Picker driver compile failed'}
+$nsis="${env:ProgramFiles(x86)}\NSIS\makensis.exe";if(!(Test-Path $nsis)){throw 'NSIS missing'}
+Push-Location windows
+try { & $nsis /V2 setup.nsi; if($LASTEXITCODE){throw 'NSIS failed'} } finally {Pop-Location}
+$profile=Join-Path $env:LOCALAPPDATA 'NEXUSAtlas';$install=Join-Path $env:LOCALAPPDATA 'Programs\NEXUS'
+if((Test-Path $profile) -or (Test-Path $install)){throw 'Refusing existing NEXUS data or installation'}
+$installer=Start-Process -FilePath (Join-Path $root 'out\NEXUS-Setup-x64.exe') -ArgumentList '/S' -PassThru -Wait
+if($installer.ExitCode){throw 'Installer failed'}
+Get-ChildItem $out -File -Recurse | ForEach-Object {
+ $rel=$_.FullName.Substring($out.Length+1);$dest=Join-Path $install $rel
+ if(!(Test-Path $dest) -or (Get-FileHash $_.FullName).Hash -ne (Get-FileHash $dest).Hash){throw 'Installed payload mismatch'}
+}
+python -m pip install --disable-pip-version-check playwright==1.62.0
+if($LASTEXITCODE){throw 'Test dependency failed'}
+python qa/windows/native.py --app "$install\NEXUS.exe" --picker $picker --work $work
+if($LASTEXITCODE){throw 'Actual native UI gate failed'}

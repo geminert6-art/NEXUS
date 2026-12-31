@@ -25,6 +25,7 @@ final class DocumentIndex {
     private final Listener listener;
     private final Map<String,Map<String,Uri>> maps=new ConcurrentHashMap<>();
     private final Map<String,ContentObserver> observers=new HashMap<>();
+    private boolean closed;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Set<String> selectable=new HashSet<>();
     private Uri exchangeUri;
@@ -84,7 +85,7 @@ final class DocumentIndex {
         return new Intent(Intent.ACTION_VIEW).setDataAndType(uri,type==null?"*/*":type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
     }
     private synchronized void observe(String id,Uri uri){
-        if(observers.containsKey(id))return;
+        if(closed||observers.containsKey(id))return;
         ContentObserver observer=new ContentObserver(main){
             final Runnable notifyChange=()->listener.changed(id);
             @Override public void onChange(boolean self){main.removeCallbacks(notifyChange);main.postDelayed(notifyChange,600);}
@@ -92,6 +93,7 @@ final class DocumentIndex {
         try{resolver.registerContentObserver(uri,true,observer);observers.put(id,observer);}catch(RuntimeException ignored){}
     }
     synchronized void close(){
+        closed=true;
         for(ContentObserver o:observers.values())resolver.unregisterContentObserver(o);
         observers.clear();main.removeCallbacksAndMessages(null);
     }

@@ -211,3 +211,18 @@ label input,label select,label textarea{font-size:16px}
 #empty{inset:20% 10%}#empty .actions{justify-content:center}
 }
 @media(max-height:540px){#panel,#panel.wide{max-height:98%}#veil{padding:6px}#panel .bar{padding-block:4px;min-height:44px}#mobile-tools{bottom:77px}nav{max-width:360px}}
+/* Shared monochrome creative reference: never imply a locally linked file. */
+.creative-card{margin:25px 0 20px;padding:18px;border-radius:12px;border:1px solid #ffffff25;background:linear-gradient(145deg,#ffffff0b,#ffffff02)}
+.creative-card>.caption:first-child{margin-top:0;letter-spacing:.12em}
+.creative-state{display:grid;grid-template-columns:9px 1fr;align-items:center;gap:5px 10px;margin:14px 0}
+.creative-dot{width:7px;height:7px;border-radius:50%;border:1px solid #e1e7ef}
+.creative-state small{grid-column:2;color:#c0c6cd}
+.creative-facts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px;align-items:baseline;margin:18px 0;font-size:12px}
+.creative-facts dt{color:#c0c6cd}.creative-facts dd{margin:0;overflow-wrap:anywhere;text-align:right}
+.creative-card .primary{width:100%;min-height:44px;justify-content:center}
+.creative-foot{font-size:12px;line-height:1.55;color:#c2c7ce;margin:12px 0 0}
+.creative-review h2{overflow-wrap:anywhere}.creative-review .notice{line-height:1.5}
+
+/* Storage failures stay visible on compact screens until a confirmed save. */
+.tools .sync.save-error{color:#ffb7a4;width:auto;min-width:37px;white-space:nowrap}
+.tools .sync.save-error #state{display:inline;font-size:11px}

@@ -1,0 +1,96 @@
+package io.nexus.atlas.qa;
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.app.UiAutomation;
+import android.content.*;
+import android.graphics.Bitmap;
+import android.os.*;
+import android.view.*;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.webkit.WebView;
+import java.util.concurrent.*;
+import org.json.*;
+
+/** Synthetic test APK; never bundled in the production app. */
+public final class NativeQualification extends Instrumentation {
+    private Activity activity;
+    private WebView web;
+    private final String home="https://nexus.invalid/index.html";
+    private static final String title="Native Android QA note",body="Synthetic persisted Android note.";
+    @Override public void onCreate(Bundle args){super.onCreate(args);start();}
+    void mark(String name){Bundle r=new Bundle();r.putString("nexus_check",name);sendStatus(0,r);}
+    void require(boolean pass,String reason){if(!pass)throw new IllegalStateException(reason);}
+    WebView find(View v){if(v instanceof WebView)return (WebView)v;if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++){WebView w=find(g.getChildAt(i));if(w!=null)return w;}}return null;}
+    void launch(boolean compat)throws Exception {
+        Intent i=new Intent().setClassName("io.nexus.atlas","io.nexus.atlas.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("compatibility",compat);
+        activity=startActivitySync(i);
+        long end=SystemClock.elapsedRealtime()+40000;
+        while(SystemClock.elapsedRealtime()<end){
+          runOnMainSync(()->web=find(activity.getWindow().getDecorView()));
+          if(web!=null)try{if("true".equals(js("location.href==="+JSONObject.quote(home)+"&&document.body.classList.contains('ready')&&NexusState.nodes.size>=24&&!!window.NexusAndroid")))return;}catch(Exception ignored){}
+          SystemClock.sleep(350);
+        }
+        throw new IllegalStateException("Actual native page did not become ready");
+    }
+    String js(String script)throws Exception{
+        final CompletableFuture<String> f=new CompletableFuture<>();
+        runOnMainSync(()->{if(web==null)f.completeExceptionally(new IllegalStateException("WebView missing"));else web.evaluateJavascript(script,f::complete);});
+        return f.get(6,TimeUnit.SECONDS);
+    }
+    void until(String expression)throws Exception{
+        long end=SystemClock.elapsedRealtime()+20000;
+        while(SystemClock.elapsedRealtime()<end){if("true".equals(js(expression)))return;SystemClock.sleep(300);}
+        throw new IllegalStateException("Expected rendered state did not arrive");
+    }
+    void tap(float x,float y){long n=SystemClock.uptimeMillis();UiAutomation u=getUiAutomation();MotionEvent down=MotionEvent.obtain(n,n,MotionEvent.ACTION_DOWN,x,y,0),up=MotionEvent.obtain(n,n+80,MotionEvent.ACTION_UP,x,y,0);down.setSource(InputDevice.SOURCE_TOUCHSCREEN);up.setSource(InputDevice.SOURCE_TOUCHSCREEN);try{require(u.injectInputEvent(down,true)&&u.injectInputEvent(up,true),"Owned UI touch failed");}finally{down.recycle();up.recycle();}}
+    void tapCss(JSONArray box)throws Exception{
+        int[] p=new int[4];runOnMainSync(()->{web.getLocationOnScreen(p);p[2]=web.getWidth();});
+        double ratio=p[2]/box.getDouble(2);tap((float)(p[0]+box.getDouble(0)*ratio),(float)(p[1]+box.getDouble(1)*ratio));
+    }
+    void button(String selector)throws Exception{
+        String q=JSONObject.quote(selector);until("!!document.querySelector("+q+")");
+        String r=js("(()=>{let el=document.querySelector("+q+");el.scrollIntoView({block:'center'});let b=el.getBoundingClientRect();return [b.x+b.width/2,b.y+b.height/2,innerWidth]})()");tapCss(new JSONArray(r));
+    }
+    void fill(String selector,String text)throws Exception{
+        String q=JSONObject.quote(selector),t=JSONObject.quote(text);
+        until("!!document.querySelector("+q+")");js("(()=>{let el=document.querySelector("+q+");el.value="+t+";el.dispatchEvent(new Event('input',{bubbles:true}));return true})()");
+    }
+    boolean clickLabel(AccessibilityNodeInfo n,String label){
+        if(n==null)return false;
+        CharSequence t=n.getText(),d=n.getContentDescription();
+        if(label.contentEquals(t==null?"":t)||label.contentEquals(d==null?"":d)){
+            for(AccessibilityNodeInfo e=n;e!=null;e=e.getParent())if(e.isClickable())return e.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        }
+        for(int i=0;i<n.getChildCount();i++)if(clickLabel(n.getChild(i),label))return true;return false;
+    }
+    boolean choose(String label,int seconds){
+        long end=SystemClock.elapsedRealtime()+seconds*1000;
+        while(SystemClock.elapsedRealtime()<end){if(clickLabel(getUiAutomation().getRootInActiveWindow(),label))return true;SystemClock.sleep(300);}return false;
+    }
+    void finishActivity(){if(activity!=null){Activity old=activity;runOnMainSync(old::finish);waitForIdleSync();activity=null;web=null;SystemClock.sleep(700);}}
+    @Override public void onStart(){
+        Bundle out=new Bundle();try{
+            launch(false);mark("real-webview-ready");
+            Bitmap shot=getUiAutomation().takeScreenshot();require(shot!=null,"Screenshot unavailable");int min=255,max=0;for(int y=0;y<shot.getHeight();y+=7)for(int x=0;x<shot.getWidth();x+=7){int v=shot.getPixel(x,y)&255;min=Math.min(min,v);max=Math.max(max,v);}shot.recycle();require(max-min>40,"Blank native rendered screen");mark("rendered-pixels");
+            tapCss(new JSONArray(js("(()=>{let s=NexusState.scene,h=s.hit.find(h=>s.byId.get(h.id).n.title==='Atlas');return [h.x,h.y,innerWidth]})()")));until("document.querySelector('#panel h1')?.textContent==='Atlas'");mark("atlas-touch");
+            button("#panel [data-a=close]");button("#create");button("#modal [data-a=new][data-k=note]");fill("#title",title);fill("#editor",body);button("#panel [data-a=doneEditing]");until("document.querySelector('#panel')?.textContent.includes("+JSONObject.quote(body)+")");mark("note-edit");
+            finishActivity();launch(false);until("NexusState.ws.items.some(n=>n.title==="+JSONObject.quote(title)+"&&n.body==="+JSONObject.quote(body)+")");mark("activity-relaunch-persistence");
+            button("#create");button("#modal [data-a=connect][data-k=file]");SystemClock.sleep(900);
+            UiAutomation automation=getUiAutomation();AccessibilityNodeInfo root=automation.getRootInActiveWindow();require(root!=null&&root.getPackageName()!=null&&root.getPackageName().toString().contains("documentsui"),"Actual DocumentsUI picker not observed");
+            automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);until("NexusState.ws.sources.length===0");mark("real-saf-cancel");
+            // Select only a synthetic fixture on this owned fresh guest.
+            if(!"true".equals(js("!!document.querySelector('#modal [data-a=connect][data-k=file]')")))button("#create");
+            button("#modal [data-a=connect][data-k=file]");SystemClock.sleep(500);
+            if(!choose("Nexus native QA beacon.md",2)){
+                require(choose("Show roots",4)||choose("Open from",2),"DocumentsUI roots control unavailable");
+                require(choose("Downloads",5),"Downloads provider unavailable");
+                require(choose("Nexus native QA beacon.md",10),"Synthetic document not found in actual chooser");
+            }
+            until("NexusState.ws.sources.length===1&&document.querySelector('#preview')?.textContent.includes('Native preview beacon')");
+            require(getTargetContext().getContentResolver().getPersistedUriPermissions().stream().anyMatch(g->g.isReadPermission()&&!g.isWritePermission()),"Expected read-only native grant");mark("real-saf-select-preview");
+            button("#panel [data-a=disconnect]");button("#modal [data-a=confirm]");until("NexusState.ws.sources.length===0");require(getTargetContext().getContentResolver().getPersistedUriPermissions().isEmpty(),"Native grant not revoked");mark("native-revocation");
+            finishActivity();launch(true);int[] layer={0};runOnMainSync(()->layer[0]=web.getLayerType());require(layer[0]==View.LAYER_TYPE_SOFTWARE,"Compatibility layer not installed");until("NexusState.scene.stats.renderer==='Canvas 2D'");mark("compatibility-canvas");
+            out.putString("result","NEXUS native qualification passed");finishActivity();finish(Activity.RESULT_OK,out);
+        }catch(Throwable e){out.putString("failure",e.getClass().getSimpleName()+": "+e.getMessage());try{finishActivity();}catch(Throwable ignored){}finish(Activity.RESULT_CANCELED,out);}
+    }
+}

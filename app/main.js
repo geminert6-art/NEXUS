@@ -2,8 +2,9 @@ import {blank,seed,types,symbols,touch,make,uid,graph,makeIndex,search,today} fr
 import {icons} from './icons.js'
 import {Scene} from './scene.js'
 import * as db from './storage.js'
-import {call,events,platform,readBytes} from './bridge.js'
-import {seal,unseal,portable,merge} from './sync.js'
+import {call,events,platform,readBytes,pickCreative} from './bridge.js'
+import {inspectCreative,projectMetadata,classifyCreative} from './creative.js'
+import {seal,unseal,portable,merge,requiresV2} from './sync.js'
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)]
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const icon=k=>k?`<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">${icons[k]||icons.star}</svg>`:''
@@ -22,15 +23,26 @@ const safeName=s=>s.replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').slice(0,100)||'Wor
 const pane=$('#panel'),veil=$('#veil'),dialog=$('#modal')
 const S=window.NexusState={nodes:new Map(),edges:[],points:[],filter:new Set(),index:[],generation:0,scans:new Set(),errors:new Map(),cache:new Map(),queries:new Map(),seq:0}
 let w,spaces,scene,worker,current,modal,afterBuild,editing,anchor,cleanup,toastTimer,backstack=[],view,activeJob,focusReturn
-let askWorker,assistantSeq=0,exchangeToken=null
+let askWorker,assistantSeq=0,exchangeToken=null,applyingSync=false
+const saveStatus=new Map();let saveSequence=0
+let creativeJob=false,creativeReader=null
+function releaseCreative(){
+ const r=creativeReader;creativeReader=null;A.confirmCreative=null;A.handoffCreative=null
+ if(r)r.close().catch(()=>{})
+}
 const A={}
 const active=()=>!pane.hidden,over=()=>!veil.hidden
 function toast(s,len=3100){const el=$('#toast');el.textContent=s;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,len)}
 function fail(e){console.warn(e);toast(e?.message||String(e),5500)}
-async function run(a,k='',el=null){try{if(A[a])await A[a](k,el)}catch(e){fail(e)}}
+async function run(a,k='',el=null){if(applyingSync||(activeJob&&modal==='review'&&a!=='applySync'))return;try{if(A[a])await A[a](k,el)}catch(e){fail(e)}}
 function persist(){
- const p=db.save(w,spaces)
- p.then(()=>{if($('#state').textContent==='Save failed')indicator()}).catch(e=>{$('#state').textContent='Save failed';toast('Storage error. Export a backup before leaving. '+e.message,9000)})
+ const ws=w,id=ws.id,seq=++saveSequence
+ const before=saveStatus.get(id);saveStatus.set(id,{seq,error:before?.error||false})
+ const p=db.save(ws,spaces)
+ p.then(()=>{if(saveStatus.get(id)?.seq===seq){saveStatus.delete(id);if(w.id===id)indicator()}}).catch(e=>{
+  if(saveStatus.get(id)?.seq===seq){saveStatus.set(id,{seq,error:true});if(w.id===id)indicator()}
+  if(w.id===id)toast('Storage error. Export a backup before leaving. '+e.message,9000)
+ })
  return p
 }
 function record(action,title,id,update=true){
@@ -45,9 +57,11 @@ function closeModal(){
   if(exchangeToken)call('endExchange',{token:exchangeToken}).catch(()=>{})
   exchangeToken=null;A.unlock=null;A.applySync=null
  }
+ if(modal==='creative')releaseCreative()
  if(modal==='create')anchor=null
  if(modal==='confirm')A.confirm=null
  veil.hidden=true;dialog.replaceChildren();modal=null;scene.freeze=false;scene.paint()
+ if(!applyingSync)for(const e of $$('header,nav,footer,#panel,#mobile-tools,#map'))e.inert=false
  focusReturn?.focus?.({preventScroll:true})
 }
 function closePanel(back=true){
@@ -55,7 +69,8 @@ function closePanel(back=true){
  $('#shade').hidden=true;scene.release(back);nav('home')
 }
 function dismiss(){
- if(activeJob&&modal==='review'){toast('Finishing the file write…');return}
+ if(creativeJob&&modal==='creative'){closeModal();return}
+ if(applyingSync||(activeJob&&modal==='review')){toast('Finishing the file write…');return}
  if(over())closeModal()
  else if(active())closePanel()
  else if(platform==='Android')call('exit')
@@ -77,6 +92,7 @@ function panel(title,i,html,{wide=false,id='',mode='',back=false}={}){
 function popup(title,i,html,mode='',custom=false){
  if(!over())focusReturn=document.activeElement
  modal=mode;veil.hidden=false;scene.freeze=true
+ for(const e of $$('header,nav,footer,#panel,#mobile-tools,#map'))e.inert=true
  dialog.setAttribute('aria-label',title)
  dialog.innerHTML=custom?html:bar(title,i,'cancel')+'<div class="content">'+html+'</div>'
  dialog.scrollTop=0;dialog.focus({preventScroll:true})
@@ -138,7 +154,10 @@ function ensure(id){
  if(!scene.byId.has(id)){S.filter.clear();if(S.nodes.get(id)?.status==='done')w.options.showDone=true;apply()}
 }
 function indicator(){
- $('#state').textContent=S.scans.size?'Indexing…':S.errors.size?'Check sources':'Local only'
+ const failed=!!saveStatus.get(w?.id)?.error,state=$('#state'),button=state.closest('button')
+ state.textContent=failed?'Save failed':S.scans.size?'Indexing…':S.errors.size?'Check sources':'Local only'
+ button.classList.toggle('save-error',failed)
+ button.setAttribute('aria-label',failed?'Save failed. Sync and backups':'Sync and backups')
 }
 const pendingScans=new Map()
 async function refresh(id,manual=false){
@@ -167,8 +186,9 @@ async function refresh(id,manual=false){
 }
 function schedule(id){clearTimeout(pendingScans.get(id));pendingScans.set(id,setTimeout(()=>refresh(id),900))}
 function refreshAll(){if(!document.hidden)for(const src of w.sources)if(src.kind!=='app')schedule(src.id)}
-async function activate(space){
+async function activate(space,guard=null){
  if(w){closeModal();closePanel(false);await persist()}
+ if(guard)await guard()
  w=S.ws=space;S.cache.clear();S.errors.clear();S.filter.clear();afterBuild=null
  askWorker?.terminate();askWorker=null
  for(const src of w.sources){
@@ -189,19 +209,24 @@ function nodeRow(n,reason='',a='open'){
  if(!n)return ''
  const t=n.type
  return item(a,n.id,n.status==='done'?'circle-check':symbols[t],n.title,
-  reason||[types[t],t==='task'?status[n.status]:n.path||n.tags?.map(t=>'#'+t).join(' '),n.due].filter(Boolean).join('  ·  '),
+  reason||[n.creative?'Creative project':types[t],t==='task'?status[n.status]:n.path||n.tags?.map(t=>'#'+t).join(' '),n.due].filter(Boolean).join('  ·  '),
   n.pinned?'Pinned':'',n.status==='done'?'done':'')
 }
 function relationships(id){
  const all=S.links.get(id)||[]
  return cap('Connections  ·  '+all.length,btn('link','Link star','link-2',id,'mini'))+list(all.slice(0,10).map(x=>nodeRow(S.nodes.get(x.id),x.reason)).join('')||empty('Link another star or use [[references]] in a note.'))+(all.length>10?btn('related','View all connections','network',id):'')
 }
+const checklistLine=/^([\t ]*(?:>[\t ]*)*(?:[-*+]|\d{1,9}[.)])[\t ]+)\[([ xX])\](?=[\t ]+)/
 function md(text,id){
  const parser=window.markdownit({html:false,linkify:false,breaks:true})
  parser.renderer.rules.image=(tokens,i)=>esc(tokens[i].content||'Image')
  parser.renderer.rules.link_open=()=>'<span class="faint">'
  parser.renderer.rules.link_close=()=>'</span>'
- let c=0
+ parser.renderer.rules.list_item_open=(tokens,i,opts,env,self)=>{
+  const line=tokens[i].map?.[0];if(Number.isInteger(line))tokens[i].attrSet('data-source-line',String(line))
+  return self.renderToken(tokens,i,opts)
+ }
+ const lines=(text||'').split('\n')
  const html=parser.render(text||'')
  const t=document.createElement('template');t.innerHTML=html
  if(id)for(const li of t.content.querySelectorAll('li')){
@@ -209,8 +234,11 @@ function md(text,id){
   const first=n.firstChild
   if(first?.nodeType!==3)continue
   const m=first.data.match(/^\[([ xX])\]\s+/);if(!m)continue
+  const line=Number(li.dataset.sourceLine)
+  if(!Number.isInteger(line)||!checklistLine.test(lines[line]||''))continue
   first.data=first.data.slice(m[0].length)
-  n.insertAdjacentHTML('afterbegin',btn('tick','',m[1]===' '?'square':'square-check-big',String(c++),'tick'))
+  n.insertAdjacentHTML('afterbegin',btn('tick','',m[1]===' '?'square':'square-check-big',String(line),'tick'))
+  n.firstElementChild.setAttribute('aria-label',m[1]===' '?'Mark complete':'Mark incomplete')
  }
  const walk=document.createTreeWalker(t.content,NodeFilter.SHOW_TEXT)
  const targets=[];let n
@@ -249,10 +277,11 @@ function detail(id,track=true){
   html+=`<div class="row">${select('task-status','Status',Object.entries(status),n.status)}${field('task-due','Due date',n.due,'type="date"')}</div>`
  }
  if(!native){
-  html+='<div class="actions">'+action('edit','Edit','pencil',id,true)+action('pin',n.pinned?'Unpin':'Pin','pin',id)+action('reveal','Locate','crosshair',id)+'</div>'
+  html+='<div class="actions">'+action('edit','Edit','pencil',id,true)+action('pin',n.pinned?'Unpin':'Pin','pin',id)+action('reveal',n.creative?'Locate star':'Locate','crosshair',id)+'</div>'
   if(n.body)html+=md(n.body,id)
   else if(n.type==='note'||n.type==='idea')html+='<p class="intro">Choose Edit to begin writing.</p>'
   if(n.type==='project'){
+   if(n.creative)html+=creativePanel(n)
    const sub=[...S.nodes.values()].filter(x=>x.parent===id)
    const tasks=sub.filter(x=>x.type==='task')
    html+=cap('Project tasks',btn('addTask','Add task','plus',id,'mini'))+progress(tasks)+list(tasks.map(taskRow).join('')||empty('Add your first project task.'))
@@ -304,6 +333,8 @@ function edit(id){
  ${n.type==='task'?'<div class="row">'+select('edit-status','Status',Object.entries(status),n.status)+field('edit-due','Due date',n.due,'type="date"')+'</div>':''}
  <div class="actions">${action('doneEditing','Done','check',id,true)}${btn('archive','Archive','archive',id,'quiet')}</div>`
  panel('Edit '+types[n.type].toLowerCase(),'square-pen',html,{wide:true,id,mode:'edit',back:true})
+ // Keep the completion action reachable while the native keyboard reduces the viewport.
+ pane.querySelector('.bar [data-a=close]').insertAdjacentHTML('beforebegin',btn('doneEditing','Done','check',id,'editor-done'))
  editing={n,dirty:false};$('#editor').value=n.body
  if(n.title==='Untitled'){$('#title').focus();$('#title').select()}else $('#editor').focus()
 }
@@ -326,7 +357,96 @@ function createMenu(at=null){
  anchor=at
  popup('Create a star','plus',list([
   ['note','A Markdown page for your thoughts'],['project','Group notes, ideas and tasks'],['task','Track a next step and due date'],['idea','Capture a spark for later']
- ].map(([t,d])=>item('new',t,symbols[t],types[t],d)).join(''))+cap('From this device')+list(item('connect','folder','folder-plus','Link folder','Index the files inside a folder you choose')+item('connect','file','paperclip','Link file','Preview a document or media file')+(platform!=='Browser'?item('connect','app','app-window','Link application','Launch a selected app from your map'):'')),'create')
+ ].map(([t,d])=>item('new',t,symbols[t],types[t],d)).join(''))+cap('From this device')+list(item('connect','folder','folder-plus','Link folder','Index the files inside a folder you choose')+item('connect','file','paperclip','Link file','Preview a document or media file')+item('importCreative','','orbit','Import creative project','Index a selected .g6project manifest')+(platform!=='Browser'?item('connect','app','app-window','Link application','Launch a selected app from your map'):'')),'create')
+}
+const shortRev=id=>id.slice(0,6)+'…'+id.slice(-6)
+const counted=(n,word)=>n+' '+word+(n===1?'':'s')
+function creativePanel(n){
+ const c=projectMetadata(n.creative),siblings=w.items.filter(x=>x.creative?.projectId===c.projectId&&x.id!==n.id)
+ const collision=siblings.some(x=>x.creative.revisionId===c.revisionId&&x.creative.fingerprint!==c.fingerprint)
+ return '<section class="creative-card" aria-label="Creative project reference">'+cap('CREATIVE PROJECT  ·  CUT')+
+  '<div class="creative-state"><span class="creative-dot"></span><strong>Locate package</strong><small>File access stays on this device</small></div>'+
+  '<dl class="creative-facts"><dt>Original title</dt><dd>'+esc(c.title)+'</dd><dt>Revision</dt><dd class="mono">'+esc(shortRev(c.revisionId))+'</dd><dt>Declared contents</dt><dd>'+counted(c.documents,'document')+' · '+counted(c.assets,'asset')+'</dd><dt>Declared missing</dt><dd>'+c.missing+'</dd></dl>'+
+  (collision?'<p class="notice">Revision identity collision. Separate references are preserved; do not overwrite either original.</p>':siblings.length?'<p class="notice">Multiple revisions are preserved as separate stars.</p>':'')+
+  btn('locateCreative','Locate this revision','folder-open',n.id,'primary')+
+  '<p class="creative-foot">A metadata reference, not editable media. Re-select the original package to check its manifest. No source file, editor or transfer is opened automatically.</p>'+
+  (siblings.length?cap('Other project references')+list(siblings.filter(x=>!x.archived).slice(0,10).map(x=>nodeRow(x,'Revision '+shortRev(x.creative.revisionId))).join('')):'')+
+  '</section>'
+}
+async function chooseCreative(id=''){
+ if(creativeJob)return
+ const workspace=w, original=id?workspace.items.find(n=>n.id===id):null
+ if(id&&!original?.creative)return
+ closeModal();flush();clearTimeout(toastTimer);$('#toast').hidden=true;creativeJob=true
+ // The OS picker starts only from this explicit user action.
+ let r,review=false
+ try{
+  r=await pickCreative()
+  if(!r||w!==workspace)return
+  popup('Checking selected manifest','orbit','<p role="status">Reading manifest metadata… No media is copied or opened.</p>','creative')
+  creativeReader=r
+  const m=projectMetadata(await inspectCreative(r))
+  if(creativeReader!==r||w!==workspace||modal!=='creative')return
+  review=true
+  const summary='<div class="creative-review"><h2>'+esc(m.title)+'</h2><p>CUT · Revision '+esc(shortRev(m.revisionId))+'</p>'+
+   '<p>'+counted(m.documents,'document')+' · '+counted(m.assets,'declared asset')+' · '+m.missing+' declared missing</p><p class="notice">Manifest structure and checksum checked. Document and media contents have not been verified. The original file will remain untouched. A project reference contains only portable metadata.</p></div>'
+  if(original){
+   const c=original.creative
+   if(c.projectId!==m.projectId||c.revisionId!==m.revisionId||c.fingerprint!==m.fingerprint){
+    closeModal();throw new Error('This package does not match this project revision. Import it separately to preserve both references.')
+   }
+   const desc=platform==='Windows'?'Show selected file':platform==='Android'?'Share selected file':'Done'
+   popup('Matching manifest','shield-check',summary+'<p>'+esc(platform==='Windows'?'Explorer will reveal the selected file; choose how to open or send it.':platform==='Android'?'Choose the receiving app in Android’s share sheet, for example OfflineBridge if available. This shares the entire selected file.':'Use your file manager to open or send this selected project. This browser does not launch installed editors.')+'</p><div class="actions">'+action('handoffCreative',desc,platform==='Android'?'share-2':'folder-open','',true)+btn('cancel','Cancel')+'</div>','creative')
+   A.handoffCreative=async()=>{
+    if(creativeReader!==r||w!==workspace)return
+    try{
+     if(creativeJob)return
+     creativeJob=true
+     if(r.handoff){
+      const again=await inspectCreative(r)
+      if(creativeReader!==r||w!==workspace)return
+      if(again.projectId!==m.projectId||again.revisionId!==m.revisionId||again.fingerprint!==m.fingerprint)throw new Error('Selected manifest changed. Locate the package again.')
+      await r.handoff()
+     }
+     if(creativeReader===r)toast('Selected manifest matched this reference')
+    }finally{creativeJob=false;if(creativeReader===r)closeModal()}
+   }
+   return
+  }
+  const state=classifyCreative(workspace.items,m)
+  let desc=state.kind==='collision'?'This revision ID is already indexed with different manifest content. Add a separate conflict reference; nothing is overwritten.':state.kind==='revision'?'An earlier or divergent revision is already indexed. This becomes a separate reference.':state.kind==='same'?'This exact manifest is already indexed.': 'Add a creative project reference to this workspace?'
+  popup('Review creative project','orbit',summary+'<p>'+esc(desc)+'</p><div class="actions">'+action('confirmCreative',state.kind==='same'?'View reference':state.kind==='collision'?'Keep separate reference':'Add reference','check','',true)+btn('cancel','Cancel')+'</div>','creative')
+  A.confirmCreative=async()=>{
+   if(w!==workspace||creativeReader!==r)return
+   if(creativeJob)return
+   const latest=classifyCreative(workspace.items,m)
+   if(latest.kind==='same'){
+    closeModal()
+    if(latest.card.archived){toast('This reference is archived. Restore it from the archive.');browse('archive');return}
+    detail(latest.card.id);return
+   }
+   creativeJob=true;A.confirmCreative=null
+   popup('Saving creative reference','orbit','<p role="status">Saving the project reference locally…</p>','creative')
+   const n=make('project',m.title+(latest.kind==='collision'?' (revision conflict)':''),{creative:m})
+   workspace.positions[n.id]=freePoint();workspace.items.unshift(n);S.filter.clear()
+   try{
+    await record('Indexed creative project',n.title,n.id)
+    if(w===workspace&&creativeReader===r&&modal==='creative'){closeModal();detail(n.id)}
+   }catch(e){
+    workspace.items=workspace.items.filter(x=>x.id!==n.id);workspace.log=workspace.log.filter(x=>x.id!==n.id);delete workspace.positions[n.id]
+    if(w===workspace)rebuild()
+    if(creativeReader===r)closeModal()
+    throw e
+   }finally{creativeJob=false}
+  }
+ }catch(e){
+  if(r&&!review&&creativeReader!==r)return // user closed the metadata check
+  if(creativeReader===r&&modal==='creative')closeModal()
+  throw e
+ }finally{
+  creativeJob=false
+  if(r&&creativeReader!==r)await r.close().catch(()=>{})
+ }
 }
 async function preview(n){
  const box=$('#preview')
@@ -346,14 +466,15 @@ async function preview(n){
   pdf.GlobalWorkerOptions.workerSrc=new URL('./lib/pdf.worker.js',import.meta.url).href
   const job=pdf.getDocument({data,isEvalSupported:false,useSystemFonts:true,disableAutoFetch:true,disableStream:true})
   cleanup=()=>job.destroy()
-  const doc=await job.promise;let page=1
+  const doc=await job.promise;let page=1,renderGeneration=0
   async function load(){
-   const p=await doc.getPage(page),v=p.getViewport({scale:1}),vp=p.getViewport({scale:Math.min(2.1,1550/Math.max(v.height,v.width))})
+   const requested=page,generation=++renderGeneration
+   const p=await doc.getPage(requested),v=p.getViewport({scale:1}),vp=p.getViewport({scale:Math.min(2.1,1550/Math.max(v.height,v.width))})
    const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height
    await p.render({canvasContext:c.getContext('2d'),viewport:vp}).promise
-   if(!box.isConnected)return
-   box.innerHTML='<div class="between">'+btn('pdfPrev','Previous','chevron-left','','mini')+'<small>'+page+' / '+doc.numPages+'</small>'+btn('pdfNext','Next','chevron-right','','mini')+'</div>'
-   box.append(c);box.querySelector('[data-a=pdfPrev]').disabled=page===1;box.querySelector('[data-a=pdfNext]').disabled=page===doc.numPages
+   if(!box.isConnected||generation!==renderGeneration)return
+   box.innerHTML='<div class="between">'+btn('pdfPrev','Previous','chevron-left','','mini')+'<small>'+requested+' / '+doc.numPages+'</small>'+btn('pdfNext','Next','chevron-right','','mini')+'</div>'
+   box.append(c);box.querySelector('[data-a=pdfPrev]').disabled=requested===1;box.querySelector('[data-a=pdfNext]').disabled=requested===doc.numPages
   }
   A.pdfNext=()=>{if(page<doc.numPages){page++;return load()}}
   A.pdfPrev=()=>{if(page>1){page--;return load()}}
@@ -387,7 +508,7 @@ function browse(mode='library',filter='',root='',offset=0){
  else if(mode==='folderList')data=nodes.filter(n=>n.parent===root)
  else if(mode==='related')data=(S.links.get(root)||[]).map(x=>S.nodes.get(x.id)).filter(Boolean)
  if(mode!=='tasks')data.sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||a.title.localeCompare(b.title))
- const extra=mode==='tasks'?action('new','New task','plus','task',true):mode==='projects'?action('new','New project','plus','project',true):mode==='library'?action('create','Create','plus','',true)+btn('sources','Sources','hard-drive','','subtle'):''
+ const extra=mode==='tasks'?action('new','New task','plus','task',true):mode==='projects'?action('new','New project','plus','project',true)+btn('importCreative','Import creative','orbit','','subtle'):mode==='library'?action('create','Create','plus','',true)+btn('sources','Sources','hard-drive','','subtle'):''
  const heading=`<div class="between"><h1>${title}</h1><div class="row">${extra}</div></div>`
  html=heading+(tabs?'<div class="tabs">'+tabs+'</div>':'')+html
  html+=cap(data.length+' '+(data.length===1?'item':'items'),btn('search','Search','search','','mini'))
@@ -447,7 +568,7 @@ function disconnect(id){
  })
 }
 const commands=[
- ['create','Create a star','plus'],['newNote','New note','file-text'],['newTask','New task','circle-check'],['newProject','New project','orbit'],['newIdea','New idea','lightbulb'],
+ ['create','Create a star','plus'],['newNote','New note','file-text'],['newTask','New task','circle-check'],['newProject','New project','orbit'],['importCreative','Import creative project','orbit'],['newIdea','New idea','lightbulb'],
  ['library','Browse library','library'],['projects','Manage projects','folder-kanban'],['tasks','Track tasks','list-checks'],['marks','Spatial bookmarks','bookmark'],['history','Activity history','history'],
  ['folder','Link a folder','folder-plus'],['file','Link a file','file-plus-2'],...(platform!=='Browser'?[['app','Link an application','app-window']]:[]),
  ['sources','Manage sources','hard-drive'],['filters','Filter stars','sliders-horizontal'],['ask','Ask NEXUS offline','sparkles'],['fit','Fit all stars','scan'],['spaces','Switch workspace','layers'],['sync','Sync and backups','lock-keyhole'],['settings','Settings','settings-2'],['archiveView','Restore archived stars','archive'],['help','Keyboard and gestures','keyboard']]
@@ -502,7 +623,7 @@ function toggle(key,label,description){
  return `<div class="block between"><div class="flex"><h3>${esc(label)}</h3><p>${esc(description)}</p></div><button class="switch" role="switch" aria-label="${esc(label)}" aria-checked="${w.options[key]}" data-a="option" data-k="${key}"></button></div>`
 }
 function settings(){
- const h='<h1>Settings</h1><p>'+esc(w.title)+'  ·  '+platform+'  ·  NEXUS 1.0.2</p>'+cap('Workspace')+
+ const h='<h1>Settings</h1><p>'+esc(w.title)+'  ·  '+platform+'  ·  NEXUS 1.1.0-rc1</p>'+cap('Workspace')+
  list(item('spaces','','layers','Workspaces',spaces.length+' local workspace'+(spaces.length===1?'':'s'))+item('sources','','hard-drive','Local sources',w.sources.length+' connected')+item('sync','','lock-keyhole','Sync and backups','Encrypted workspace files')+item('archiveView','','archive','Archive','Restore hidden stars'))+
  cap('Appearance')+toggle('motion','Orbital movement','Animate stars and camera transitions.')+toggle('labels','Star labels','Show names on the map.')+toggle('automatic','Automatic connections','Connect shared tags and [[references]].')+toggle('showDone','Completed tasks','Keep finished tasks visible on the map.')+
  select('quality','Visual quality',[['auto','Adaptive'],['low','Battery saver'],['high','High detail']],w.options.quality)+
@@ -559,10 +680,14 @@ async function syncView(){
  if(w!==ws)return
  const h='<h1 class="serif">Sync your universe</h1><p>Keep a shared encrypted file on a drive or a provider you trust. Review and merge changes each time you sync.</p>'+
  cap('Workspace file')+list(item('transfer','save','download','Export encrypted copy','Start here on your first device')+item('transfer','load','upload','Import or merge','Open a copy on another device')+item('transfer','exchange','refresh-cw','Sync with file','Merge both ways and update the selected file')+(has?item('recovery','','rotate-ccw','Save recovery copy','Encrypted file from before the last write'):''))+
- '<p class="notice">Includes notes, tasks, projects, archived items, manual links between personal stars, positions and bookmarks. File contents, device shortcuts, permissions and activity stay local. Reconnect local sources separately.</p>'+
+ '<p class="notice">Includes notes, tasks, projects (including creative project references), archived items, manual links between personal stars, positions and bookmarks. File contents, device shortcuts, permissions and activity stay local. Reconnect local sources separately.</p>'+
  cap('How it works')+'<p>Export once, then import on your other device. Use Sync with file on each device in turn. Wait for your storage provider to finish copying the latest version first. Conflicting edits are preserved as separate copies.</p><p>AES-GCM encryption protects the transfer file. Use a strong unique passphrase and keep it safe. There is no password reset.</p>'
  panel('Sync and backups','lock-keyhole',h,{mode:'sync'})
 }
+// Review covers personal data, grants, local positions and history, not the
+// independently animated camera. Refuse stale reviews rather than replace a
+// newer local edit with an older async merge result.
+function reviewState(x){return JSON.stringify([x.id,x.title,x.items,x.marks,x.positions,x.sources||[],x.localLinks||{},x.options||{},x.log||[]])}
 async function transfer(mode){
  if(activeJob)return
  let file=null
@@ -571,7 +696,8 @@ async function transfer(mode){
  exchangeToken=file?.token||null
  const ws=w
  const label=mode==='save'?'Export encrypted copy':mode==='load'?'Unlock and review':'Review sync'
- popup(label,'lock-keyhole','<p>'+esc(file?.title||ws.title)+'</p>'+field('password','Passphrase · at least 12 characters','','type="password" minlength="12" autocomplete="off" autofocus')+(mode==='save'?field('repeat','Confirm passphrase','','type="password" autocomplete="off"'):'')+'<div class="actions">'+action('unlock',label,'lock-keyhole','',true)+btn('cancel','Cancel')+'</div><p id="transferMessage"></p>','password')
+ const formatWarning=mode==='save'&&requiresV2(portable(ws))?'<p class="notice">This export includes conflict lineage (NEXUS/2). Update all devices before importing it; older versions cannot unlock this copy. Your existing encrypted files remain unchanged.</p>':''
+ popup(label,'lock-keyhole','<p>'+esc(file?.title||ws.title)+'</p>'+formatWarning+field('password','Passphrase · at least 12 characters','','type="password" minlength="12" autocomplete="off" autofocus')+(mode==='save'?field('repeat','Confirm passphrase','','type="password" autocomplete="off"'):'')+'<div class="actions">'+action('unlock',label,'lock-keyhole','',true)+btn('cancel','Cancel')+'</div><p id="transferMessage"></p>','password')
  A.unlock=async()=>{
   if(activeJob)return
   const pass=$('#password').value
@@ -590,28 +716,46 @@ async function transfer(mode){
    const found=spaces.find(s=>s.id===remote.id)
    if(mode==='exchange'&&remote.id!==ws.id)throw new Error('Switch to this workspace or use Import first.')
    const base=found?(remote.id===ws.id?ws:await db.get('space:'+remote.id)):{...blank(remote.title),id:remote.id}
-   const {result,stats}=merge(base,remote)
-   const title=mode==='exchange'?'Apply and update file':found?'Merge changes':'Import workspace'
-   popup('Review changes','shield-check','<h2 class="wrap">'+esc(remote.title)+'</h2><p>'+stats.added+' new  ·  '+stats.updated+' updated  ·  '+stats.conflicts+' conflict copies</p><p class="notice">'+(mode==='exchange'?'Writes the merged version back to your encrypted file and saves a recovery copy on this device.':'The original file remains untouched.')+'</p><div class="actions">'+action('applySync',title,'check','',true)+btn('cancel','Cancel')+'</div>','review')
+   const reviewed=reviewState(base)
+   const requireCurrent=async()=>{
+    if(w!==ws)throw new Error('Workspace changed during review. Reopen the file.')
+    if(base===ws){if(reviewState(ws)!==reviewed)throw new Error('Local workspace changed during review. Reopen the file.')}
+    else if(found){const latest=await db.get('space:'+remote.id);if(!latest||reviewState(latest)!==reviewed)throw new Error('Local workspace changed during review. Reopen the file.')}
+    else if(spaces.some(s=>s.id===remote.id))throw new Error('Workspace already exists. Reopen the file.')
+   }
+   const {result,stats}=await merge(base,remote);if(!msg.isConnected||w!==ws)return
+   await requireCurrent();if(!msg.isConnected||w!==ws)return
+   const sourceFormat=JSON.parse(file.text).format,upgrading=mode==='exchange'&&sourceFormat==='NEXUS/1'&&requiresV2(portable(result))
+   const title=upgrading?'Apply and upgrade file':mode==='exchange'?'Apply and update file':found?'Merge changes':'Import workspace'
+   const upgradeWarning=upgrading?'<p class="notice">This updates the selected encrypted file to NEXUS/2 so distinct conflict branches can be tracked. Older NEXUS versions cannot unlock the upgraded file. Update both devices first. This device saves an exact encrypted recovery copy before writing.</p>':''
+   popup('Review changes','shield-check','<h2 class="wrap">'+esc(remote.title)+'</h2><p>'+stats.added+' new  ·  '+stats.updated+' updated  ·  '+stats.conflicts+' conflict copies</p><p class="notice">'+(mode==='exchange'?'Writes the merged version back to your encrypted file and saves a recovery copy on this device.':'The original file remains untouched.')+'</p>'+upgradeWarning+'<div class="actions">'+action('applySync',title,'check','',true)+btn('cancel','Cancel')+'</div>','review')
    A.applySync=async()=>{
     if(activeJob||w!==ws)return
-    activeJob=true
+    activeJob=true;applyingSync=true
+    let fileCommitted=false
     try{
+     await requireCurrent()
      if(mode==='exchange'){
-      const text=await seal(portable(result),pass)
+      const text=await seal(portable(result),pass,{minimumFormat:sourceFormat})
+      await requireCurrent()
       await db.put('recovery:'+ws.id,file.text)
+      await requireCurrent()
       await call('commitExchange',{token:file.token,text})
+      fileCommitted=true
      }
-     if(!found)spaces.push({id:result.id,title:result.title})
+     await requireCurrent()
      if(base===ws){result.camera=ws.camera;result.sources=ws.sources;result.options=ws.options}
-     await activate(result)
+     // Activate rechecks the old workspace after its final local save and
+     // before switching. Append a new workspace only within this guard.
+     await activate(result,async()=>{await requireCurrent();if(!found)spaces.push({id:result.id,title:result.title})})
      await record(mode==='exchange'?'Synced':'Imported',result.title,null,false)
      toast('Workspace saved · '+stats.conflicts+' conflict copies')
     }catch(e){
      closeModal()
      if(mode==='exchange')await syncView()
+     if(fileCommitted)throw new Error('The shared file was updated, but local changes could not be safely applied. Reopen the file; the original encrypted recovery copy is available.')
      throw e
-    }finally{activeJob=false;A.applySync=null}
+    }finally{activeJob=false;applyingSync=false;A.applySync=null;if(!over())for(const e of $$('header,nav,footer,#panel,#mobile-tools,#map'))e.inert=false}
    }
   }finally{activeJob=false;msg.textContent=''}
  }
@@ -634,6 +778,7 @@ Object.assign(A,{
  sync:syncView,transfer,recovery:async()=>call('save',{name:safeName(w.title)+'-recovery.nexus',text:await db.get('recovery:'+w.id)}),
  sources,connect,disconnect,bind:async k=>attach(await call('bindApp',{token:k})),refresh:id=>refresh(id.split(':')[0],true),
  folder:()=>connect('folder'),file:()=>connect('file'),app:()=>connect('app'),
+ importCreative:()=>chooseCreative(),locateCreative:id=>chooseCreative(id),
  create:()=>createMenu(),new:k=>create(k),newNote:()=>create('note'),newTask:()=>create('task'),newProject:()=>create('project'),newIdea:()=>create('idea'),addTask:id=>create('task','Untitled',id),addNote:id=>create('note','Untitled',id),
  edit,doneEditing:id=>{flush();detail(id,false)},
  togglePreview:(k,el)=>{
@@ -651,8 +796,11 @@ Object.assign(A,{
  exportNote:async id=>{saveEditor();const n=S.nodes.get(id);if(await call('save',{name:safeName(n.title)+'.md',text:n.body}))toast('Markdown exported')},
  toggleDone:id=>{const n=S.nodes.get(id);n.status=n.status==='done'?'open':'done';touch(n);record(n.status==='done'?'Completed':'Reopened',n.title,id);if(view==='tasks')browse('tasks',modeFilter);else if(current)detail(current,false)},
  tick:k=>{
-  const n=S.nodes.get(current);let i=0
-  n.body=n.body.replace(/^(\s*[-*+]\s+)\[([ xX])\]/gm,(whole,before,value)=>i++===Number(k)?before+'['+(value===' '?'x':' ')+']':whole)
+  const n=S.nodes.get(current),line=Number(k)
+  if(!n?.rev||!Number.isInteger(line)||line<0)return
+  const lines=n.body.split('\n');if(!checklistLine.test(lines[line]||''))return
+  lines[line]=lines[line].replace(checklistLine,(whole,before,value)=>before+'['+(value===' '?'x':' ')+']')
+  n.body=lines.join('\n')
   touch(n);record('Updated checklist',n.title,n.id);detail(n.id,false)
  },
  wiki:title=>{const n=[...S.nodes.values()].find(n=>n.title.toLowerCase()===title.toLowerCase());if(n)detail(n.id);else create('note',title)},
@@ -697,14 +845,20 @@ document.addEventListener('click',e=>{
 })
 document.addEventListener('input',e=>{if(editing&&pane.contains(e.target))changed()})
 document.addEventListener('change',e=>{
+ if(applyingSync)return
  const id=e.target.id,v=e.target.value
  if(id==='quality'){w.options.quality=v;scene.slow=false;options();persist()}
  else if(id==='task-status'||id==='task-due'){
-  const n=S.nodes.get(current);n[id==='task-status'?'status':'due']=v;touch(n);record('Updated task',n.title,n.id)
+  const n=S.nodes.get(current);if(!n?.rev)return;n[id==='task-status'?'status':'due']=v;touch(n);record('Updated task',n.title,n.id)
  }
 })
 document.addEventListener('keydown',e=>{
  const k=e.key.toLowerCase(),mod=e.ctrlKey||e.metaKey
+ if(applyingSync){
+  if(k==='escape'||mod&&['k','p','n','s'].includes(k))e.preventDefault()
+  // Do not block ordinary browser/system navigation; only app shortcuts.
+  return
+ }
  if(k==='escape'){e.preventDefault();dismiss();return}
  if(k==='tab'&&(over()||active())){
   const scope=over()?dialog:pane,items=[...scope.querySelectorAll('button,input,textarea,select')].filter(x=>x.offsetWidth&&!x.disabled)
@@ -730,9 +884,9 @@ async function start(){
  $$('[data-i]').forEach(el=>el.outerHTML=icon(el.dataset.i))
  $$('button[aria-label]').forEach(b=>b.title=b.getAttribute('aria-label'))
  scene=S.scene=new Scene({
-  select:id=>run('open',id),create:createMenu,
-  camera:c=>{if(w){w.camera=c;persist()}},
-  move:(id,p)=>{w.positions[id]=p;const n=S.nodes.get(id);if(n.rev)touch(n);record('Moved',n.title,id)}
+  select:id=>run('open',id),create:at=>{if(!applyingSync)createMenu(at)},
+  camera:c=>{if(w&&!applyingSync){w.camera=c;persist()}},
+  move:(id,p)=>{if(applyingSync)return;w.positions[id]=p;const n=S.nodes.get(id);if(n.rev)touch(n);record('Moved',n.title,id)}
  })
  try{
   worker=new Worker('./worker.js',{type:'module'})

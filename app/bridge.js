@@ -2,6 +2,8 @@ import {uid} from './model.js'
 import {get,put,drop} from './storage.js'
 export const platform=window.NexusAndroid?'Android':window.chrome?.webview?'Windows':'Browser'
 const pending=new Map(),chunks=new Map(),handles=new Map()
+const revoked=new Set()
+function requireActive(root){if(revoked.has(root))throw new Error('Source disconnected. Select it again.')}
 export const events=new EventTarget()
 export function un64(s){
  const t=atob(s),bytes=new Uint8Array(t.length)
@@ -33,13 +35,22 @@ export function call(op,args={}){
 }
 export async function readBytes(id){
  if(platform!=='Browser')return un64(await call('preview',{token:id}))
- const h=handles.get(id)||await get('grant:'+id)
+ const root=id.split(':')[0];requireActive(root)
+ const grant=await get('grant:'+root);requireActive(root)
+ if(!grant)throw new Error('Reconnect the source to read this file.')
+ const h=id===root?grant:handles.get(id)
  if(!h)throw new Error('Reconnect the source to read this file.')
  const f=await h.getFile()
  if(f.size>8388608)throw new Error('Previews are limited to 8 MB.')
- return new Uint8Array(await f.arrayBuffer())
+ requireActive(root);const bytes=new Uint8Array(await f.arrayBuffer());requireActive(root)
+ if(!await get('grant:'+root))throw new Error('Source disconnected. Select it again.')
+ requireActive(root);return bytes
 }
 let exchange=null
+function exchangeVersion(s){
+ if(typeof s!=='string'||s.length>25165824||new TextEncoder().encode(s).length>25165824)return 0
+ return s.startsWith('{"format":"NEXUS/1",')?1:s.startsWith('{"format":"NEXUS/2",')?2:0
+}
 async function web(op,a){
  try{
   if(op==='pickFile'||op==='pickFolder'){
@@ -50,12 +61,15 @@ async function web(op,a){
    return {id,kind:dir?'folder':'file',title:h.name}
   }
   if(op==='scan'){
+   requireActive(a.token)
    const h=await get('grant:'+a.token)
+   requireActive(a.token)
    if(!h)throw new Error('Reconnect this source.')
    if(await h.queryPermission({mode:'read'})!=='granted'&&(!a.manual||await h.requestPermission({mode:'read'})!=='granted'))throw new Error('Refresh to allow access again.')
    return scan(h,a.token,a.excerpts)
   }
   if(op==='forget'){
+   revoked.add(a.token)
    for(const k of handles.keys())if(k.startsWith(a.token+':')||k===a.token)handles.delete(k)
    await drop('grant:'+a.token);return true
   }
@@ -75,6 +89,7 @@ async function web(op,a){
    if(await h.requestPermission({mode:'readwrite'})!=='granted')throw new Error('Write permission is required.')
    const f=await h.getFile();if(f.size>25165824)throw new Error('File exceeds 24 MB.')
    const text=await f.text(),token=uid()
+   if(!exchangeVersion(text))throw new Error('Select an exported NEXUS workspace.')
    exchange={h,text,token};return {text,token,title:f.name}
   }
   if(op==='endExchange'){if(exchange?.token===a.token)exchange=null;return true}
@@ -82,6 +97,7 @@ async function web(op,a){
    if(!exchange||exchange.token!==a.token)throw new Error('Reopen the workspace file.')
    const {h,text}=exchange;exchange=null
    if(await (await h.getFile()).text()!==text)throw new Error('The file changed during review. Reopen it.')
+   if(!exchangeVersion(a.text)||exchangeVersion(a.text)<exchangeVersion(text))throw new Error('Invalid workspace format or downgrade. Reopen the file.')
    const stream=await h.createWritable();await stream.write(a.text);await stream.close()
    if(await (await h.getFile()).text()!==a.text)throw new Error('Write verification failed.')
    return true
@@ -90,11 +106,14 @@ async function web(op,a){
  }catch(e){if(e.name==='AbortError')return null;throw e}
 }
 export async function scan(h,root,excerpts){
+ requireActive(root)
  const queue=[{h,parent:root,path:''}],result={entries:[],skipped:0,partial:false},next=new Map()
  let budget=600
  while(queue.length){
+  requireActive(root)
   const {h,parent,path}=queue.shift()
   for await(const c of h.kind==='directory'?h.values():[h]){
+   requireActive(root)
    if(result.entries.length>=4000){result.partial=true;queue.length=0;break}
    if(c.name.startsWith('.')||c.name==='node_modules'){result.skipped++;continue}
    const rel=path+c.name
@@ -111,7 +130,39 @@ export async function scan(h,root,excerpts){
    next.set(id,c);result.entries.push(entry)
   }
  }
+ requireActive(root)
+ if(!await get('grant:'+root))throw new Error('Source disconnected. Select it again.')
+ requireActive(root)
  for(const k of handles.keys())if(k.startsWith(root+':'))handles.delete(k)
  for(const [k,v] of next)handles.set(k,v)
  return result
+}
+
+// One explicitly picked object; neither path nor native token is saved.
+export async function pickCreative(){
+ if(platform!=='Browser'){
+  const selected=await call('pickCreative')
+  if(!selected)return null
+  const token=selected.token
+  return {size:selected.size,
+   async read(offset,count){
+    const bytes=new Uint8Array(count)
+    for(let p=0;p<count;p+=1<<20){
+     const want=Math.min(1<<20,count-p),b=un64(await call('creativeRange',{token,offset:offset+p,count:want}))
+     if(b.length!==want)throw new Error('Selected file is unavailable.')
+     bytes.set(b,p)
+    }
+    return bytes
+   },
+   close:()=>call('creativeClose',{token}),handoff:()=>call('creativeHandOff',{token})}
+ }
+ return new Promise((res,rej)=>{
+  const i=document.createElement('input');i.type='file';i.accept='.g6project';i.oncancel=()=>res(null)
+  i.onchange=()=>{
+   const f=i.files[0];if(!f)return res(null)
+   if(!/\.g6project$/i.test(f.name))return rej(new Error('Choose a .g6project file.'))
+   res({size:f.size,read:async (offset,count)=>new Uint8Array(await f.slice(offset,offset+count).arrayBuffer()),close:async()=>{}})
+  }
+  i.click()
+ })
 }

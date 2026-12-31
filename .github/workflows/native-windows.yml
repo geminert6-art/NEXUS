@@ -1,0 +1,29 @@
+name: NEXUS Windows native qualification
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/native-qualification-and-integrity]
+permissions:
+  contents: read
+jobs:
+  native-windows:
+    if: github.repository == 'geminert6-art/NEXUS' && github.event.repository.private == false && github.actor == github.repository_owner
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Compile, install, and exercise actual WebView2 on native Windows
+        shell: pwsh
+        run: ./qa/windows/build-native.ps1
+      - name: Qualification summary only
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: NEXUS-native-windows-summary
+          path: ${{ runner.temp }}/nexus-native-windows/summary.json
+          if-no-files-found: warn
+          retention-days: 3

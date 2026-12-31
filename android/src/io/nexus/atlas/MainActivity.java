@@ -17,11 +17,13 @@ import org.json.JSONObject;
 /** Only our bundled origin can issue renderer requests. No network or raw filesystem access. */
 public final class MainActivity extends Activity {
     static final String HOME="https://nexus.invalid/index.html";
-    private WebView web;
+    private volatile WebView web;
     private DocumentIndex index;
+    private CreativePick creative;
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private JSONObject pending;
-    private boolean ready=false;
+    private volatile boolean ready=false;
+    private boolean recovering=false;
     private boolean compatible=false;
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
@@ -37,6 +39,7 @@ public final class MainActivity extends Activity {
         setContentView(content);
         compatible=getIntent().getBooleanExtra("compatibility",false);
         try{web=new WebView(this);}catch(RuntimeException e){recovery();return;}
+        if(compatible)web.setLayerType(View.LAYER_TYPE_SOFTWARE,null);
         content.addView(web,new FrameLayout.LayoutParams(-1,-1));
         web.setBackgroundColor(Color.rgb(7,8,10)); web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         WebSettings s=web.getSettings();
@@ -45,11 +48,13 @@ public final class MainActivity extends Activity {
         s.setSupportMultipleWindows(false);s.setJavaScriptCanOpenWindowsAutomatically(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setGeolocationEnabled(false);s.setSupportZoom(false);
         index=new DocumentIndex(this,root->event("change",root));
+        creative=new CreativePick(this);
         web.setWebViewClient(new WebViewClient(){
-            @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return true;}
+            @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return w!=web||!r.isForMainFrame()||!HOME.equals(r.getUrl().toString());}
+            @Override public boolean shouldOverrideUrlLoading(WebView w,String url){return w!=web||!HOME.equals(url);}
             @Override public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
                 Uri u=r.getUrl();String path=u.getPath();
-                if("https".equals(u.getScheme()) && "nexus.invalid".equals(u.getAuthority()) && path!=null && path.matches("/[a-zA-Z0-9./_-]+")&&!path.contains("..")){
+                if("GET".equals(r.getMethod()) && "https".equals(u.getScheme()) && "nexus.invalid".equals(u.getAuthority()) && path!=null && path.matches("/[a-zA-Z0-9./_-]+")&&!path.contains("..")){
                     String file=path.substring(1);String mime;
                     switch(file.substring(file.lastIndexOf('.')+1)){
                         case "html":mime="text/html";break;
@@ -72,19 +77,26 @@ public final class MainActivity extends Activity {
                 }
                 return new WebResourceResponse("text/plain","UTF-8",404,"Unavailable",null,new ByteArrayInputStream(new byte[0]));
             }
-            @Override public void onPageFinished(WebView w,String url){ready=HOME.equals(url);if(ready)android.util.Log.i("NexusQA","Local page loaded");}
+            @Override public void onPageStarted(WebView w,String url,Bitmap icon){if(w==web){ready=false;pending=null;}}
+            @Override public void onPageFinished(WebView w,String url){if(w==web){ready=HOME.equals(url);if(ready)android.util.Log.i("NexusQA","Local page loaded");}}
             @Override public boolean onRenderProcessGone(WebView w,RenderProcessGoneDetail d){
-                ready=false;
-                if(w.getParent() instanceof ViewGroup)((ViewGroup)w.getParent()).removeView(w);
-                w.destroy();web=null;if(!isFinishing())recovery();return true;
+                boolean current=w==web;
+                if(current){ready=false;pending=null;web=null;
+                    if(creative!=null)try{io.execute(creative::close);}catch(RejectedExecutionException ignored){}
+                }
+                try{w.removeJavascriptInterface("NexusAndroid");if(w.getParent() instanceof ViewGroup)((ViewGroup)w.getParent()).removeView(w);w.destroy();}catch(RuntimeException ignored){}
+                android.util.Log.w("NexusQA",d.didCrash()?"Renderer crashed":"Renderer killed");
+                if(current&&!isFinishing()&&!isDestroyed())recovery();return true;
             }
         });
-        web.addJavascriptInterface(new Bridge(),"NexusAndroid");web.loadUrl(HOME);
+        web.addJavascriptInterface(new Bridge(web),"NexusAndroid");web.loadUrl(HOME);
     }
     private void recovery(){
+        if(recovering||isFinishing()||isDestroyed())return;
+        recovering=true;
         new AlertDialog.Builder(this).setTitle("Android WebView stopped")
           .setMessage("Try reduced graphics. If this continues, update Android System WebView and restart NEXUS.")
-          .setPositiveButton("Retry",(d,i)->{getIntent().putExtra("compatibility",true);recreate();})
+          .setPositiveButton("Retry reduced graphics",(d,i)->{getIntent().putExtra("compatibility",true);recreate();})
           .setNegativeButton("Close",(d,i)->finish()).setCancelable(false).show();
     }
     private void script(String js){runOnUiThread(()->{if(!isFinishing()&&web!=null&&HOME.equals(web.getUrl()))web.evaluateJavascript(js,null);});}
@@ -108,15 +120,24 @@ public final class MainActivity extends Activity {
         }catch(Exception ignored){}
     }
     public final class Bridge {
+        private final WebView owner;
+        Bridge(WebView owner){this.owner=owner;}
         @JavascriptInterface public boolean reducedGraphics(){return compatible;}
         @JavascriptInterface public void postMessage(String raw){
-            if(raw==null||raw.length()>28*1024*1024||io.isShutdown())return;
-            io.execute(()->{
+            if(owner!=web||raw==null||raw.length()>28*1024*1024||io.isShutdown())return;
+            try{io.execute(()->{
+                if(owner!=web)return;
                 JSONObject r;
                 try{r=new JSONObject(raw);if(!r.has("id"))return;}catch(Exception e){return;}
                 try{
                     String token=r.optString("token"),op=r.getString("op");Object data;
                     switch(op){
+                        case "creativeRange":data=creative.range(token,r.getLong("offset"),r.getInt("count"));break;
+                        case "creativeClose":creative.end(token);data=true;break;
+                        case "creativeHandOff":
+                            Intent share=creative.handoff(token);
+                            runOnUiThread(()->{try{startActivity(share);reply(r,true,null);}catch(Exception e){reply(r,null,e);}});
+                            return;
                         case "scan":data=index.scan(token,r.optBoolean("excerpts"));break;
                         case "preview":data=index.preview(token);break;
                         case "forget":index.forget(token);data=true;break;
@@ -128,17 +149,18 @@ public final class MainActivity extends Activity {
                             Intent launch=index.open(token,op.equals("launch"));
                             runOnUiThread(()->{try{startActivity(launch);reply(r,true,null);}catch(Exception e){reply(r,null,new IOException("No compatible app is available."));}});
                             return;
-                        case "pickFile":case "pickFolder":case "load":case "save":case "openExchange":
+                        case "pickCreative":case "pickFile":case "pickFolder":case "load":case "save":case "openExchange":
                             runOnUiThread(()->pick(r));return;
                         case "exit":runOnUiThread(()->moveTaskToBack(true));data=true;break;
                         default:throw new IOException("Unknown action.");
                     }
                     reply(r,data,null);
                 }catch(Exception ex){reply(r,null,ex);}
-            });
+            });}catch(RejectedExecutionException ignored){}
         }
     }
     private void pick(JSONObject r){
+        if(web==null||!HOME.equals(web.getUrl()))return;
         if(pending!=null){reply(r,null,new IOException("Close the current picker first."));return;}
         String op=r.optString("op");Intent i;
         if(op.equals("pickFolder"))i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
@@ -148,6 +170,7 @@ public final class MainActivity extends Activity {
                 .setType(name.endsWith(".md")?"text/markdown":"application/octet-stream").putExtra(Intent.EXTRA_TITLE,name);
         }else i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
         if(op.equals("pickFolder")||op.equals("pickFile"))i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        if(op.equals("pickCreative"))i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         if(op.equals("openExchange"))i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         pending=r;
         try{startActivityForResult(i,201);}catch(Exception e){pending=null;reply(r,null,e);}
@@ -161,6 +184,7 @@ public final class MainActivity extends Activity {
         io.execute(()->{
             try{
                 switch(req.optString("op")){
+                    case "pickCreative":reply(req,creative.begin(uri),null);break;
                     case "save":index.save(uri,req.getString("text"));reply(req,true,null);break;
                     case "load":reply(req,index.load(uri),null);break;
                     case "openExchange":reply(req,index.openExchange(uri),null);break;
@@ -173,7 +197,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();if(web!=null){web.onResume();if(ready)event("resume","");}}
     @Override protected void onPause(){if(web!=null)web.onPause();super.onPause();}
     @Override protected void onDestroy(){
-        io.shutdownNow();if(index!=null)index.close();
+        io.shutdownNow();if(index!=null)index.close();if(creative!=null)creative.close();
         if(web!=null){
             web.removeJavascriptInterface("NexusAndroid");
             if(web.getParent() instanceof ViewGroup)((ViewGroup)web.getParent()).removeView(web);

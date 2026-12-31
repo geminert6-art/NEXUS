@@ -7,7 +7,7 @@ out=root/'out'
 out.mkdir(exist_ok=True)
 screens=Path(os.environ.get('NEXUS_TEST_OUT',out/'tests')).resolve()
 def sec(num,name,head,body,extra=''):
- return f'<section class="{extra}"><header><img src="../app/mark.svg"><b>N E X U S</b><span>{name}</span></header><h1>{head}</h1>{body}<footer>FIELD GUIDE &nbsp; / &nbsp; 1.0.2 <span>{num:02d} &nbsp; / &nbsp; 05</span></footer></section>'
+ return f'<section class="{extra}"><header><img src="../app/mark.svg"><b>N E X U S</b><span>{name}</span></header><h1>{head}</h1>{body}<footer>FIELD GUIDE &nbsp; / &nbsp; 1.1.0-rc1 <span>{num:02d} &nbsp; / &nbsp; 05</span></footer></section>'
 def block(t,s):return f'<article><h2>{t}</h2><p>{s}</p></article>'
 def cap(s):return f'<h3>{s}</h3>'
 def box(s):return '<div class="box">'+s+'</div>'

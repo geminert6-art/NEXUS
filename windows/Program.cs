@@ -16,19 +16,24 @@ namespace Nexus {
   readonly string data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NEXUSAtlas");
   readonly JavaScriptSerializer json=new JavaScriptSerializer{MaxJsonLength=36*1024*1024};
   Catalog cat;
+  readonly CreativePick creative=new CreativePick();
   readonly object gate=new object();
+  volatile bool closing;
+  bool pickerActive;
   public Host(){
    Text="NEXUS";Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
    Size=new Size(1360,880);MinimumSize=new Size(680,500);StartPosition=FormStartPosition.CenterScreen;
    BackColor=Color.FromArgb(7,8,10);
    view.Dock=DockStyle.Fill;view.DefaultBackgroundColor=BackColor;Controls.Add(view);
    Shown+=Start;
-   FormClosed+=(s,e)=>{if(cat!=null)cat.Dispose();};
-   Activated+=(s,e)=>{if(view.CoreWebView2!=null)Send(new { @event="resume" });};
+   FormClosing+=(s,e)=>closing=true;
+   FormClosed+=(s,e)=>{lock(gate){if(cat!=null)cat.Dispose();creative.Dispose();}};
+   Activated+=(s,e)=>{if(!closing&&view.CoreWebView2!=null)Send(new { @event="resume" });};
   }
   async void Start(object sender,EventArgs e){
    try{
-    cat=new Catalog(data,id=>{if(IsHandleCreated&&!IsDisposed)BeginInvoke((Action)(()=>Send(new{@event="change",root=id})));});
+    if(!File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"app","index.html")))throw new IOException("Missing bundled application files.");
+    cat=new Catalog(data,id=>{try{if(!closing&&IsHandleCreated&&!IsDisposed)BeginInvoke((Action)(()=>Send(new{@event="change",root=id})));}catch(InvalidOperationException){} });
     var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(data,"Profile"));
     await view.EnsureCoreWebView2Async(env);var c=view.CoreWebView2;
     c.SetVirtualHostNameToFolderMapping("nexus.invalid",Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"app"),CoreWebView2HostResourceAccessKind.DenyCors);
@@ -36,34 +41,50 @@ namespace Nexus {
     c.NavigationStarting+=(s,a)=>{if(a.Uri!=Home)a.Cancel=true;};
     c.NewWindowRequested+=(s,a)=>a.Handled=true;
     c.PermissionRequested+=(s,a)=>a.State=CoreWebView2PermissionState.Deny;
+    c.NavigationCompleted+=(s,a)=>{if(!closing&&!a.IsSuccess)MessageBox.Show("NEXUS could not load its bundled interface. Restart the application. ("+a.WebErrorStatus+")","NEXUS");};
     c.WebMessageReceived+=Receive;c.Navigate(Home);
    }catch(Exception ex){MessageBox.Show("NEXUS needs the Microsoft Edge WebView2 Runtime and a writable local profile.\n\n"+ex.Message,"NEXUS");Close();}
   }
-  void Send(object result){if(!IsDisposed&&view.CoreWebView2!=null&&view.CoreWebView2.Source==Home)view.CoreWebView2.PostWebMessageAsJson(json.Serialize(result));}
+  void Send(object result){if(!closing&&!IsDisposed&&view.CoreWebView2!=null&&view.CoreWebView2.Source==Home)view.CoreWebView2.PostWebMessageAsJson(json.Serialize(result));}
   string Pick(string op,string name){
    if(op=="pickFolder"){
     using(var d=new FolderBrowserDialog{Description="Select a folder to map",ShowNewFolderButton=false})return d.ShowDialog(this)==DialogResult.OK?d.SelectedPath:null;
    }
    using(FileDialog d=op=="save"?(FileDialog)new SaveFileDialog():new OpenFileDialog()){
     d.RestoreDirectory=true;
-    d.Filter=op=="pickApp"?"Applications|*.exe":op=="pickFile"?"Files|*.*":op=="save"&&name.EndsWith(".md")?"Markdown|*.md":"NEXUS workspace|*.nexus";
+    d.Filter=op=="pickApp"?"Applications|*.exe":op=="pickFile"?"Files|*.*":op=="pickCreative"?"Creative project|*.g6project":op=="save"&&name.EndsWith(".md")?"Markdown|*.md":"NEXUS workspace|*.nexus";
     if(op=="save")d.FileName=Path.GetFileName(name);
     return d.ShowDialog(this)==DialogResult.OK?d.FileName:null;
    }
   }
   async void Receive(object sender,CoreWebView2WebMessageReceivedEventArgs e){
-   if(e.Source!=Home)return;string id="";
+   if(closing||e.Source!=Home)return;string id="";
    try{
     var r=json.Deserialize<Dictionary<string,object>>(e.TryGetWebMessageAsString());
     Func<string,string> get=k=>r.ContainsKey(k)?Convert.ToString(r[k]):"";
     id=get("id");string op=get("op"),token=get("token"),path=null;
-    if(op.StartsWith("pick")||op=="load"||op=="save"||op=="openExchange"){
-     path=Pick(op,get("name"));
+    if(op=="pickCreative"||op=="pickApp"||op=="pickFolder"||op=="pickFile"||op=="load"||op=="save"||op=="openExchange"){
+     if(pickerActive)throw new IOException("Close the current picker first.");
+     pickerActive=true;
+     try{
+      // WebView2 callbacks must return before opening modal UI on the STA.
+      // Yield to the Windows Forms message pump rather than nest a modal loop
+      // inside WebMessageReceived (Microsoft WebView2 threading model).
+      await Task.Yield();
+      if(closing||view.CoreWebView2==null||view.CoreWebView2.Source!=Home)return;
+      path=Pick(op,get("name"));
+     }finally{pickerActive=false;}
+     if(closing)return;
      if(path==null){Send(new{id,ok=true,data=(object)null});return;}
     }
     object value=await Task.Run<object>(()=>{
      lock(gate){
+      if(closing)throw new IOException("NEXUS is closing.");
       switch(op){
+       case "pickCreative":return creative.Begin(path);
+       case "creativeRange":return creative.Range(token,Int64.Parse(get("offset")),Int32.Parse(get("count")));
+       case "creativeClose":creative.End(token);return true;
+       case "creativeHandOff":creative.Show(token);return true;
        case "pickApp":return cat.Bind(path,"app");
        case "pickFolder":return cat.Bind(path,"folder");
        case "pickFile":return cat.Bind(path,"file");

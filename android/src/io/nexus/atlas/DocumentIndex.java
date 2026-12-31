@@ -25,6 +25,7 @@ final class DocumentIndex {
     private final Listener listener;
     private final Map<String,Map<String,Uri>> maps=new ConcurrentHashMap<>();
     private final Map<String,ContentObserver> observers=new HashMap<>();
+    private boolean closed;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Set<String> selectable=new HashSet<>();
     private Uri exchangeUri;
@@ -84,7 +85,7 @@ final class DocumentIndex {
         return new Intent(Intent.ACTION_VIEW).setDataAndType(uri,type==null?"*/*":type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
     }
     private synchronized void observe(String id,Uri uri){
-        if(observers.containsKey(id))return;
+        if(closed||observers.containsKey(id))return;
         ContentObserver observer=new ContentObserver(main){
             final Runnable notifyChange=()->listener.changed(id);
             @Override public void onChange(boolean self){main.removeCallbacks(notifyChange);main.postDelayed(notifyChange,600);}
@@ -92,6 +93,7 @@ final class DocumentIndex {
         try{resolver.registerContentObserver(uri,true,observer);observers.put(id,observer);}catch(RuntimeException ignored){}
     }
     synchronized void close(){
+        closed=true;
         for(ContentObserver o:observers.values())resolver.unregisterContentObserver(o);
         observers.clear();main.removeCallbacksAndMessages(null);
     }
@@ -161,10 +163,16 @@ final class DocumentIndex {
     }
     String preview(String id)throws IOException{return Base64.encodeToString(bytes(resolve(id),8),Base64.NO_WRAP);}
     String load(Uri uri)throws IOException{return new String(bytes(uri,24),StandardCharsets.UTF_8);}
+    static int exchangeVersion(String s){
+        if(s==null||s.getBytes(StandardCharsets.UTF_8).length>24*1024*1024)return 0;
+        if(s.startsWith("{\"format\":\"NEXUS/1\","))return 1;
+        if(s.startsWith("{\"format\":\"NEXUS/2\","))return 2;
+        return 0;
+    }
     JSONObject openExchange(Uri uri)throws Exception{
         if(!"content".equals(uri.getScheme()))throw new IOException("Choose a document provider.");
         String s=load(uri);
-        if(!s.startsWith("{\"format\":\"NEXUS/1\""))throw new IOException("Select an exported NEXUS workspace.");
+        if(exchangeVersion(s)==0)throw new IOException("Select an exported NEXUS workspace.");
         exchangeUri=uri;exchangeToken=token();exchangeDigest=hash(s);
         return new JSONObject().put("token",exchangeToken).put("text",s).put("title",title(uri));
     }
@@ -172,9 +180,11 @@ final class DocumentIndex {
         if(token.equals(exchangeToken)){exchangeUri=null;exchangeToken=null;exchangeDigest=null;}
     }
     void commitExchange(String token,String content)throws Exception{
-        if(exchangeUri==null||!token.equals(exchangeToken)||!content.startsWith("{\"format\":\"NEXUS/1\""))throw new IOException("Reopen the workspace file.");
+        if(exchangeUri==null||!token.equals(exchangeToken))throw new IOException("Reopen the workspace file.");
         try{
-            if(!exchangeDigest.equals(hash(load(exchangeUri))))throw new IOException("The file changed during review. Open it again.");
+            String existing=load(exchangeUri);
+            if(!exchangeDigest.equals(hash(existing)))throw new IOException("The file changed during review. Open it again.");
+            if(exchangeVersion(content)==0||exchangeVersion(content)<exchangeVersion(existing))throw new IOException("Invalid workspace format or downgrade. Reopen the file.");
             save(exchangeUri,content);
             if(!content.equals(load(exchangeUri)))throw new IOException("Could not verify the saved file. Check the recovery copy.");
         }finally{endExchange(token);}

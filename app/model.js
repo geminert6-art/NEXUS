@@ -3,7 +3,8 @@ export const today=()=>{let d=new Date();return new Date(+d-d.getTimezoneOffset(
 export const types={project:'Project',note:'Note',idea:'Idea',task:'Task',folder:'Folder',file:'File',app:'Application'}
 export const symbols={project:'orbit',note:'file-text',idea:'lightbulb',task:'circle',folder:'folder',file:'file',app:'app-window'}
 export function touch(item){
- item.history=[...new Set([item.rev,...(item.history||[])].filter(Boolean))].slice(0,80)
+ const heads=item.resolution?.heads||[];delete item.resolution;delete item.copyAdvance
+ item.history=[...new Set([item.rev,...heads,...(item.history||[])].filter(Boolean))].slice(0,80)
  item.rev=uid();item.updated=Date.now();return item
 }
 export function make(type,title,props={}){

@@ -1,10 +1,10 @@
-# NEXUS · personal edition 1.0.2
+# NEXUS · personal edition 1.1.0-rc1
 
 NEXUS puts your notes, projects, tasks, ideas and chosen device resources on one interactive star map. It uses a single local application bundle with two native hosts. The package is a personal release candidate. Use the sample workspace to check your device before relying on it for important work.
 
 ## Open-source release
 
-This is the public source for NEXUS 1.0.2, a local-first developer
+This is the public source for NEXUS 1.1.0-rc1, a local-first developer
 release candidate for Windows and Android. Original NEXUS code is
 licensed under [Apache-2.0](LICENSE); bundled dependencies retain their
 own [licenses and notices](THIRD_PARTY_NOTICES.md).
@@ -13,6 +13,10 @@ This source-only repository does not itself include installed application
 binaries or private signing keys. See [BUILD.md](BUILD.md) for reproducible
 build instructions and [docs/VERIFICATION.md](docs/VERIFICATION.md) for
 the precise test results and remaining native-device limitations.
+
+## Development-only creative project reference
+
+This checkout adds the first optional Geminert6 Suite integration. Use **Create star → Import creative project** to select a `.g6project` file, review its manifest and add a reference. Re-select the matching manifest later with **Locate this revision**. Metadata travels with encrypted NEXUS workspaces; OS file permissions and media do not. This is a manifest index, not a creative editor or a full package-integrity verifier. **No new native release is claimed.** See [Creative project reference documentation](docs/CREATIVE_PROJECTS.md) for the supported profile, test evidence and outstanding physical-device validation.
 
 ## Install
 
@@ -41,6 +45,8 @@ Windows scans up to 6,000 entries per folder, Android and browser up to 4,000. D
 ## Synchronization and recovery
 
 Choose the lock icon, then **Export encrypted copy**. Use a long unique passphrase of at least 12 characters. Keep it in your password manager. Copy the .nexus file to a second device or an authorized shared file provider. Choose **Import or merge** there. Choose **Sync with file** on each device in turn to merge changes and update that shared file. Let your provider finish each transfer before switching devices. Review counts before you approve a write. Use one writer at a time. The app has no server, automatic remote transport or account.
+
+Workspaces without conflict lineage retain NEXUS/1 compatibility. A reviewed conflict merge may explicitly upgrade a selected encrypted file to NEXUS/2. Older versions cannot unlock the upgraded file; update both devices and keep the exact pre-upgrade recovery copy. Ambiguous older branches may remain as separate copies rather than risk deleting independent work.
 
 The file contains personal stars including archived items, manual links between them, positions and bookmarks. It does not contain local sources, original files, linked applications, device permissions, preferences or activity. Link those separately on each device. Divergent item edits produce a conflict copy. Recent ancestry is retained for 80 revisions. Very old edits can produce extra copies. A previous encrypted file is kept locally before each shared-file write. **Save recovery copy** downloads that file. Verification and stale-content checks reduce write risks. Storage-provider operations cannot guarantee atomicity across devices. Keep independent exports. Losing a passphrase prevents recovery of that export.
 

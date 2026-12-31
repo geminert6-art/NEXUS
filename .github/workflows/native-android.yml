@@ -1,0 +1,35 @@
+name: NEXUS Android native qualification
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/native-qualification-and-integrity]
+    paths:
+      - "app/**"
+      - "android/**"
+      - "qa/android/**"
+      - "tools/build.py"
+      - ".github/workflows/native-android.yml"
+permissions:
+  contents: read
+jobs:
+  native-android:
+    if: github.repository == 'geminert6-art/NEXUS' && github.event.repository.private == false && github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Build exact signed development pair and run real accelerated Android
+        shell: bash
+        run: bash qa/android/run-native.sh
+      - name: Qualification summary only
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: NEXUS-native-android-summary
+          path: ${{ runner.temp }}/nexus-android-report/summary.json
+          if-no-files-found: warn
+          retention-days: 3

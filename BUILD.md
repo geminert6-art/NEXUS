@@ -1,4 +1,4 @@
-# Rebuilding NEXUS 1.0.2
+# Rebuilding NEXUS 1.1.0-rc1
 
 Use Linux x86-64 with Python 3.11+, Mono (mono-devel including System.Web.Extensions and WinForms), NSIS 3, unzip, and OpenJDK 21. The application directory includes all the release assets. No npm install is needed for a regular build. Use an empty working directory for tool downloads.
 

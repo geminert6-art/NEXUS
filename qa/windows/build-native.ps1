@@ -69,15 +69,17 @@ if($LASTEXITCODE){
  & $probe
  if($LASTEXITCODE){throw 'WebView2 runtime still unavailable'}
 }
+node qa/android/exchange-fixtures.mjs write $work
+if($LASTEXITCODE){throw 'Synthetic exchange fixtures failed'}
 $installedQA=Join-Path $work 'InstalledQualification.exe'
 & $csc -nologo -noconfig '-nostdlib+' -langversion:7.2 -platform:x64 "-out:$installedQA" @refs @uia qa\windows\InstalledQualification.cs
 if($LASTEXITCODE){throw 'Installed UI Automation driver compile failed'}
 $native=Start-Process -FilePath $installedQA -ArgumentList "`"$install\NEXUS.exe`"","`"$picker`"","`"$work`"" -PassThru -NoNewWindow
-if(!$native.WaitForExit(270000)){Stop-Process -Id $native.Id -Force;throw 'Installed UI Automation exceeded test timeout'}
+if(!$native.WaitForExit(360000)){Stop-Process -Id $native.Id -Force;throw 'Installed UI Automation exceeded test timeout'}
 $installedExit=$native.ExitCode
 if(Test-Path "$work\installed-ui-summary.json"){
  $summary=Get-Content "$work\installed-ui-summary.json" -Raw|ConvertFrom-Json -AsHashtable
- $summary.source=$env:GITHUB_SHA;$summary.installedExeSha256=(Get-FileHash "$install\NEXUS.exe").Hash.ToLowerInvariant();$summary.installerSha256=(Get-FileHash "$root\out\NEXUS-Setup-x64.exe").Hash.ToLowerInvariant();$summary|ConvertTo-Json -Depth 5 | Set-Content "$work\summary.json"
+ $summary.source=$env:GITHUB_SHA;$summary.installedUiPassed=$summary.passed;$summary.passed=$false;$summary.installedExeSha256=(Get-FileHash "$install\NEXUS.exe").Hash.ToLowerInvariant();$summary.installerSha256=(Get-FileHash "$root\out\NEXUS-Setup-x64.exe").Hash.ToLowerInvariant();$summary|ConvertTo-Json -Depth 5 | Set-Content "$work\summary.json"
 }
 if($installedExit -ne 0){
  # Diagnose exact Host source independently of CDP. Never report this as an
@@ -95,3 +97,13 @@ if($installedExit -ne 0){
  else{Write-Output "Host source startup probe exit: $($dp.ExitCode)"}
  throw 'Actual installed native UI gate failed (diagnostic only)'
 }
+
+node qa/android/exchange-fixtures.mjs verify $work
+if($LASTEXITCODE){throw 'Actual selected Windows V2 file independent verification failed'}
+git diff --exit-code
+if($LASTEXITCODE){throw 'Source changed during test'}
+git diff --cached --exit-code
+if($LASTEXITCODE){throw 'Source index changed during test'}
+$summary=Get-Content "$work\summary.json" -Raw|ConvertFrom-Json -AsHashtable
+if(!$summary.installedUiPassed){throw 'Installed UI evidence absent'}
+$summary.nativeV2PayloadIndependentlyDecrypted=$true;$summary.sourceAfterVerified=$true;$summary.passed=$true;$summary|ConvertTo-Json -Depth 5|Set-Content "$work\summary.json"

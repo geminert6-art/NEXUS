@@ -103,8 +103,13 @@ namespace Nexus {
   }
   public static byte[] Read(string path,int mb){
    using(var stream=File.OpenRead(path)){
-    if(stream.Length>mb*1024*1024)throw new IOException("File exceeds the "+mb+" MB limit.");
-    using(var br=new BinaryReader(stream))return br.ReadBytes((int)stream.Length);
+    long length=stream.Length;
+    if(length>mb*1024L*1024L)throw new IOException("File exceeds the "+mb+" MB limit.");
+    using(var br=new BinaryReader(stream)){
+     byte[] bytes=br.ReadBytes((int)length);
+     if(bytes.LongLength!=length||stream.Length!=length)throw new IOException("File size changed during read. Reopen it.");
+     return bytes;
+    }
    }
   }
   public string Preview(string token){return Convert.ToBase64String(Read(Resolve(token,false),8));}

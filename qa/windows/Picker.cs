@@ -55,8 +55,9 @@ class Picker {
    }
    if(dialog==null)throw new Exception("Owned native dialog absent");
    if(kind=="cancel")Key(dialogHandle,pid,"{ESC}");
-   else if(kind=="file"&&args.Length==3){
-    if(!System.IO.File.Exists(args[2]))throw new Exception("Native synthetic fixture missing");
+   else if((kind=="file"||kind=="save")&&args.Length==3){
+    if(kind=="file"&&!System.IO.File.Exists(args[2]))throw new Exception("Native synthetic fixture missing");
+    if(kind=="save"&&System.IO.File.Exists(args[2]))throw new Exception("Native synthetic recovery destination exists");
     var edit=Find(dialog,new PropertyCondition(AutomationElement.AutomationIdProperty,"1148"));
     if(edit==null||!edit.TryGetCurrentPattern(ValuePattern.Pattern,out object val)){
      var parent=edit??Find(dialog,new PropertyCondition(AutomationElement.AutomationIdProperty,"FileNameControlHost"));

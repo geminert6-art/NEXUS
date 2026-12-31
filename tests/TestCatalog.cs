@@ -42,6 +42,8 @@ public class TestCatalog {
     Check(o["text"]==v2,"V2 reopen");Denied(()=>c.Commit(o["token"],s));Check(File.ReadAllText(path)==v2,"V2 downgrade refused");
     o=json.Deserialize<System.Collections.Generic.Dictionary<string,string>>(json.Serialize(c.OpenExchange(path)));
     Denied(()=>c.Commit(o["token"],"{\"format\":\"NEXUS/3\",\"data\":\"unknown\"}"));Check(File.ReadAllText(path)==v2,"unknown version refused");
+    string bounded=Path.Combine(root,"bounded.bin");using(var large=File.Create(bounded)){large.SetLength(8L*1024*1024+1);}Denied(()=>Catalog.Read(bounded,8));
+    using(var small=File.Create(bounded)){small.SetLength(8L*1024*1024);}Check(Catalog.Read(bounded,8).Length==8*1024*1024,"exact read bound");
    }
    using(var c=new Catalog(profile,x=>{})){
     Check(json.Serialize(c.Scan(id,false)).Contains("Fresh.txt"),"grant persistence");

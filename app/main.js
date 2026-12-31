@@ -845,10 +845,11 @@ document.addEventListener('click',e=>{
 })
 document.addEventListener('input',e=>{if(editing&&pane.contains(e.target))changed()})
 document.addEventListener('change',e=>{
+ if(applyingSync)return
  const id=e.target.id,v=e.target.value
  if(id==='quality'){w.options.quality=v;scene.slow=false;options();persist()}
  else if(id==='task-status'||id==='task-due'){
-  const n=S.nodes.get(current);n[id==='task-status'?'status':'due']=v;touch(n);record('Updated task',n.title,n.id)
+  const n=S.nodes.get(current);if(!n?.rev)return;n[id==='task-status'?'status':'due']=v;touch(n);record('Updated task',n.title,n.id)
  }
 })
 document.addEventListener('keydown',e=>{

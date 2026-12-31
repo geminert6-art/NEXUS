@@ -82,6 +82,10 @@ if(Test-Path "$work\installed-ui-summary.json"){
  $summary.source=$env:GITHUB_SHA;$summary.installedUiPassed=$summary.passed;$summary.passed=$false;$summary.installedExeSha256=(Get-FileHash "$install\NEXUS.exe").Hash.ToLowerInvariant();$summary.installerSha256=(Get-FileHash "$root\out\NEXUS-Setup-x64.exe").Hash.ToLowerInvariant();$summary|ConvertTo-Json -Depth 5 | Set-Content "$work\summary.json"
 }
 if($installedExit -ne 0){
+ if((Test-Path "$work\remote-result.nexus") -and (Test-Path "$work\summary.json")){
+  node qa/android/exchange-fixtures.mjs verify $work
+  if($LASTEXITCODE -eq 0){$partial=Get-Content "$work\summary.json" -Raw|ConvertFrom-Json -AsHashtable;$partial.nativeV2PayloadIndependentlyDecrypted=$true;$partial|ConvertTo-Json -Depth 5|Set-Content "$work\summary.json"}
+ }
  # Diagnose exact Host source independently of CDP. Never report this as an
  # installed-binary gate pass. The original process is already closed by native.py.
  if(Get-Process -Name NEXUS -ErrorAction SilentlyContinue){throw 'Owned installed app did not close; refusing a second process'}

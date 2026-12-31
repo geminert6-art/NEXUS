@@ -52,7 +52,24 @@ Get-ChildItem $out -File -Recurse | ForEach-Object {
  $rel=$_.FullName.Substring($out.Length+1);$dest=Join-Path $install $rel
  if(!(Test-Path $dest) -or (Get-FileHash $_.FullName).Hash -ne (Get-FileHash $dest).Hash){throw 'Installed payload mismatch'}
 }
-python -m pip install --disable-pip-version-check playwright==1.62.0
+# Probe the actual WebView2 runtime with the same SDK/loader as the installed host.
+$probe=Join-Path $work 'RuntimeProbe.exe'
+& $csc -nologo -noconfig '-nostdlib+' -langversion:7.2 -platform:x64 "-out:$probe" @refs qa\windows\RuntimeProbe.cs
+if($LASTEXITCODE){throw 'Runtime probe compile failed'}
+Copy-Item "$sdk\lib\net462\Microsoft.Web.WebView2.Core.dll" $work;Copy-Item "$sdk\runtimes\win-x64\native\WebView2Loader.dll" $work
+& $probe
+if($LASTEXITCODE){
+ # Microsoft official Evergreen bootstrapper; accept only valid Microsoft Authenticode signature.
+ $bootstrapper=Join-Path $work 'MicrosoftEdgeWebview2Setup.exe'
+ Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrapper
+ $signature=Get-AuthenticodeSignature $bootstrapper
+ if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)'){throw 'Microsoft WebView2 bootstrapper signature verification failed'}
+ $setup=Start-Process -FilePath $bootstrapper -ArgumentList '/silent','/install' -PassThru -Wait
+ if($setup.ExitCode){throw 'WebView2 runtime install failed'}
+ & $probe
+ if($LASTEXITCODE){throw 'WebView2 runtime still unavailable'}
+}
+python -m pip install --disable-pip-version-check playwright==1.62.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0
 if($LASTEXITCODE){throw 'Test dependency failed'}
 python qa/windows/native.py --app "$install\NEXUS.exe" --picker $picker --work $work
 if($LASTEXITCODE){throw 'Actual native UI gate failed'}

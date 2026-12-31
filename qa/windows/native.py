@@ -1,5 +1,5 @@
 """Owner-dispatched standard Windows runner only; real installed app, no mocked picker."""
-import argparse, hashlib, json, os, pathlib, socket, subprocess, time
+import argparse, hashlib, json, os, pathlib, socket, subprocess, time, urllib.request
 from playwright.sync_api import sync_playwright, expect
 A=argparse.ArgumentParser();A.add_argument('--app',required=True);A.add_argument('--picker',required=True);A.add_argument('--work',required=True);args=A.parse_args()
 assert os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and os.environ.get('GITHUB_REPOSITORY','').lower()=='geminert6-art/nexus'
@@ -17,13 +17,23 @@ def start(pw):
  env=os.environ.copy();env['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']=f'--remote-debugging-address=127.0.0.1 --remote-debugging-port={port}'
  proc=subprocess.Popen([args.app],env=env)
  deadline=time.monotonic()+60
+ port_open=False;devtools_version=False;devtools_page=False;connect_error='none'
+ local=urllib.request.build_opener(urllib.request.ProxyHandler({}))
  while time.monotonic()<deadline:
   if proc.poll() is not None:raise RuntimeError('Installed NEXUS exited before ready')
   try:
    with socket.create_connection(('127.0.0.1',port),timeout=1):pass
+   port_open=True
+   with local.open(f'http://127.0.0.1:{port}/json/version',timeout=2) as r:info=json.load(r)
+   devtools_version=bool(info.get('Browser'))
+   with local.open(f'http://127.0.0.1:{port}/json/list',timeout=2) as r:targets=json.load(r)
+   devtools_page=any(x.get('type')=='page' for x in targets)
    browser=pw.chromium.connect_over_cdp(f'http://127.0.0.1:{port}',timeout=4000);break
-  except Exception:time.sleep(.4)
- if not browser:raise RuntimeError('Native WebView2 did not become available')
+  except Exception as e:connect_error=type(e).__name__;time.sleep(.4)
+ if not browser:
+  print('Local CDP diagnostics',{'portOpen':port_open,'version':devtools_version,'pageTarget':devtools_page,'lastErrorType':connect_error},flush=True)
+  subprocess.run([args.picker,str(proc.pid),'diagnose'],timeout=8,check=False)
+  raise RuntimeError('Native WebView2 did not become available')
  deadline=time.monotonic()+35
  while time.monotonic()<deadline:
   for context in browser.contexts:

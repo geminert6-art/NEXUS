@@ -15,6 +15,7 @@ import org.json.*;
 public final class NativeQualification extends Instrumentation {
     private Activity activity;
     private WebView web;
+    private String phase="launch";
     private final String home="https://nexus.invalid/index.html";
     private static final String title="Native Android QA note",body="Synthetic persisted Android note.";
     @Override public void onCreate(Bundle args){super.onCreate(args);start();}
@@ -49,7 +50,15 @@ public final class NativeQualification extends Instrumentation {
     }
     void button(String selector)throws Exception{
         String q=JSONObject.quote(selector);until("!!document.querySelector("+q+")");
-        String r=js("(()=>{let el=document.querySelector("+q+");el.scrollIntoView({block:'center'});let b=el.getBoundingClientRect();return [b.x+b.width/2,b.y+b.height/2,innerWidth]})()");tapCss(new JSONArray(r));
+        js("(()=>{document.querySelector("+q+").scrollIntoView({block:'center'});return true})()");
+        // Wait through panel transitions: hitting an animated moving button is not a valid input test.
+        String previous=null;int stable=0;long end=SystemClock.elapsedRealtime()+10000;
+        while(SystemClock.elapsedRealtime()<end){
+            String r=js("(()=>{let el=document.querySelector("+q+");if(!el)return null;let b=el.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2,h=document.elementFromPoint(x,y);if(!h||!el.contains(h)||b.width<1||b.height<1)return null;return [Math.round(x),Math.round(y),innerWidth]})()");
+            if(!"null".equals(r)&&r.equals(previous)){if(++stable>=3){tapCss(new JSONArray(r));return;}}else stable=0;
+            previous=r;SystemClock.sleep(120);
+        }
+        throw new IllegalStateException("Rendered touch target did not stabilize");
     }
     void fill(String selector,String text)throws Exception{
         String q=JSONObject.quote(selector),t=JSONObject.quote(text);
@@ -73,12 +82,14 @@ public final class NativeQualification extends Instrumentation {
             launch(false);mark("real-webview-ready");
             Bitmap shot=getUiAutomation().takeScreenshot();require(shot!=null,"Screenshot unavailable");int[] bounds=new int[4];runOnMainSync(()->{web.getLocationOnScreen(bounds);bounds[2]=web.getWidth();bounds[3]=web.getHeight();});int min=255,max=0;for(int y=Math.max(0,bounds[1]);y<Math.min(shot.getHeight(),bounds[1]+bounds[3]);y+=7)for(int x=Math.max(0,bounds[0]);x<Math.min(shot.getWidth(),bounds[0]+bounds[2]);x+=7){int v=shot.getPixel(x,y)&255;min=Math.min(min,v);max=Math.max(max,v);}shot.recycle();require(max-min>40,"Blank native rendered WebView");mark("rendered-pixels");
             tapCss(new JSONArray(js("(()=>{let s=NexusState.scene,h=s.hit.find(h=>s.byId.get(h.id).n.title==='Atlas');return [h.x,h.y,innerWidth]})()")));until("document.querySelector('#panel h1')?.textContent==='Atlas'");mark("atlas-touch");
-            button("#panel [data-a=close]");button("#create");button("#modal [data-a=new][data-k=note]");fill("#title",title);fill("#editor",body);button("#panel [data-a=doneEditing]");until("document.querySelector('#panel')?.textContent.includes("+JSONObject.quote(body)+")");mark("note-edit");
+            phase="note-close";button("#panel [data-a=close]");phase="note-create";button("#create");phase="note-editor";button("#modal [data-a=new][data-k=note]");phase="note-fill";fill("#title",title);fill("#editor",body);phase="note-save";button("#panel [data-a=doneEditing]");phase="note-verify";until("document.querySelector('#panel')?.textContent.includes("+JSONObject.quote(body)+")");mark("note-edit");
+            phase="relaunch";
             finishActivity();launch(false);until("NexusState.ws.items.some(n=>n.title==="+JSONObject.quote(title)+"&&n.body==="+JSONObject.quote(body)+")");mark("activity-relaunch-persistence");
-            require(getTargetContext().getContentResolver().getPersistedUriPermissions().isEmpty(),"Unexpected pre-existing native grants");button("#create");button("#modal [data-a=connect][data-k=file]");SystemClock.sleep(900);
+            phase="picker-cancel";require(getTargetContext().getContentResolver().getPersistedUriPermissions().isEmpty(),"Unexpected pre-existing native grants");button("#create");button("#modal [data-a=connect][data-k=file]");SystemClock.sleep(900);
             UiAutomation automation=getUiAutomation();AccessibilityNodeInfo root=automation.getRootInActiveWindow();require(root!=null&&root.getPackageName()!=null&&root.getPackageName().toString().contains("documentsui"),"Actual DocumentsUI picker not observed");
             automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
             long backDeadline=SystemClock.elapsedRealtime()+8000;boolean returned=false;while(SystemClock.elapsedRealtime()<backDeadline){AccessibilityNodeInfo active=automation.getRootInActiveWindow();if(active!=null&&"io.nexus.atlas".contentEquals(active.getPackageName())){returned=true;break;}SystemClock.sleep(250);}require(returned,"Actual picker did not return to NEXUS");until("NexusState.ws.sources.length===0");mark("real-saf-cancel");
+            phase="picker-select";
             // Select only a synthetic fixture on this owned fresh guest.
             if(!"true".equals(js("!!document.querySelector('#modal [data-a=connect][data-k=file]')")))button("#create");
             button("#modal [data-a=connect][data-k=file]");SystemClock.sleep(500);
@@ -89,9 +100,10 @@ public final class NativeQualification extends Instrumentation {
             }
             until("NexusState.ws.sources.length===1&&document.querySelector('#preview')?.textContent.includes('Native preview beacon')");
             java.util.List<UriPermission> grants=getTargetContext().getContentResolver().getPersistedUriPermissions();require(grants.size()==1&&grants.get(0).isReadPermission()&&!grants.get(0).isWritePermission(),"Expected exactly one read-only native grant");mark("real-saf-select-preview");
-            button("#panel [data-a=disconnect]");button("#modal [data-a=confirm]");until("NexusState.ws.sources.length===0");require(getTargetContext().getContentResolver().getPersistedUriPermissions().isEmpty(),"Native grant not revoked");mark("native-revocation");
+            phase="revoke";button("#panel [data-a=disconnect]");button("#modal [data-a=confirm]");until("NexusState.ws.sources.length===0");require(getTargetContext().getContentResolver().getPersistedUriPermissions().isEmpty(),"Native grant not revoked");mark("native-revocation");
+            phase="compatibility";
             finishActivity();launch(true);int[] layer={0};runOnMainSync(()->layer[0]=web.getLayerType());require(layer[0]==View.LAYER_TYPE_SOFTWARE,"Compatibility layer not installed");until("NexusState.scene.stats.renderer==='Canvas 2D'");mark("compatibility-canvas");
             out.putString("result","NEXUS native qualification passed");finishActivity();finish(Activity.RESULT_OK,out);
-        }catch(Throwable e){out.putString("failure",e.getClass().getSimpleName()+": "+e.getMessage());try{finishActivity();}catch(Throwable ignored){}finish(Activity.RESULT_CANCELED,out);}
+        }catch(Throwable e){out.putString("failure",phase+":"+e.getClass().getSimpleName());try{finishActivity();}catch(Throwable ignored){}finish(Activity.RESULT_CANCELED,out);}
     }
 }

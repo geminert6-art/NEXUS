@@ -65,7 +65,15 @@ namespace Nexus {
     id=get("id");string op=get("op"),token=get("token"),path=null;
     if(op=="pickCreative"||op=="pickApp"||op=="pickFolder"||op=="pickFile"||op=="load"||op=="save"||op=="openExchange"){
      if(pickerActive)throw new IOException("Close the current picker first.");
-     pickerActive=true;try{path=Pick(op,get("name"));}finally{pickerActive=false;}
+     pickerActive=true;
+     try{
+      // WebView2 callbacks must return before opening modal UI on the STA.
+      // Yield to the Windows Forms message pump rather than nest a modal loop
+      // inside WebMessageReceived (Microsoft WebView2 threading model).
+      await Task.Yield();
+      if(closing||view.CoreWebView2==null||view.CoreWebView2.Source!=Home)return;
+      path=Pick(op,get("name"));
+     }finally{pickerActive=false;}
      if(closing)return;
      if(path==null){Send(new{id,ok=true,data=(object)null});return;}
     }

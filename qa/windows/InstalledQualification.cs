@@ -40,8 +40,13 @@ class InstalledQualification {
  }
  static string Quote(string s){return "\""+s.Replace("\"","\\\"")+"\"";}
  static void Picker(string mode,string path=null){
-  var proc=Process.Start(new ProcessStartInfo(picker,app.Id+" "+mode+(path==null?"":" "+Quote(path))){UseShellExecute=false,CreateNoWindow=true});
-  try{Require(proc.WaitForExit(35000)&&proc.ExitCode==0,"Actual native dialog action failed");}finally{proc.Dispose();}
+  var proc=Process.Start(new ProcessStartInfo(picker,app.Id+" "+mode+(path==null?"":" "+Quote(path))){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true});
+  try{
+   var stdout=proc.StandardOutput.ReadToEndAsync();var stderr=proc.StandardError.ReadToEndAsync();
+   Require(proc.WaitForExit(35000),"Actual native dialog action timed out");
+   if(proc.ExitCode!=0){string reason=stderr.Result;Console.WriteLine("pickerDiagnostic="+(reason.Contains("Owned native dialog absent")?"owned-dialog-absent":reason.Contains("Native picker control absent")?"control-absent":reason.Contains("Native filename field absent")?"filename-absent":"unknown"));}
+   Require(proc.ExitCode==0,"Actual native dialog action failed");
+  }finally{proc.Dispose();}
  }
  static int Main(string[] args){
   if(args.Length!=3)return 2;binary=args[0];picker=args[1];work=args[2];string fixture=Path.Combine(work,"Nexus UIA beacon.md"),original="## Native UIA preview beacon\nSynthetic exact fixture.\n";File.WriteAllText(fixture,original,new UTF8Encoding(false));

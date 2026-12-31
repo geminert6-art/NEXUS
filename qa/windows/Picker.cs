@@ -2,7 +2,31 @@ using System;
 using System.Windows.Automation;
 using System.Threading;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
 class Picker {
+ delegate bool EnumWindowsCallback(IntPtr hwnd,IntPtr lParam);
+ [DllImport("user32.dll")]static extern bool EnumWindows(EnumWindowsCallback cb,IntPtr lParam);
+ [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+ [DllImport("user32.dll")]static extern IntPtr GetWindow(IntPtr hwnd,uint cmd);
+ [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr hwnd);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr hwnd,StringBuilder text,int max);
+ static bool Owned(IntPtr hwnd,int pid){
+  for(int i=0;i<12&&hwnd!=IntPtr.Zero;i++,hwnd=GetWindow(hwnd,4)){
+   GetWindowThreadProcessId(hwnd,out uint owner);if(owner==(uint)pid)return true;
+  }
+  return false;
+ }
+ static AutomationElement OwnedDialog(int pid){
+  IntPtr found=IntPtr.Zero;
+  EnumWindows((hwnd,_)=>{
+   if(!IsWindowVisible(hwnd)||!Owned(hwnd,pid))return true;
+   var name=new StringBuilder(128);GetClassName(hwnd,name,name.Capacity);
+   if(name.ToString()=="#32770"){found=hwnd;return false;}
+   return true;
+  },IntPtr.Zero);
+  return found==IntPtr.Zero?null:AutomationElement.FromHandle(found);
+ }
  static AutomationElement Find(AutomationElement root,Condition condition) {return root.FindFirst(TreeScope.Descendants,condition);}
  static void Invoke(AutomationElement element) {if(element==null)throw new Exception("Native picker control absent");((InvokePattern)element.GetCurrentPattern(InvokePattern.Pattern)).Invoke();}
  [STAThread] static int Main(string[] args) {
@@ -11,8 +35,7 @@ class Picker {
    int pid=int.Parse(args[0]); string kind=args[1]; var end=DateTime.UtcNow.AddSeconds(kind=="diagnose"?3:20);
    AutomationElement dialog=null;
    while(DateTime.UtcNow<end){
-    var all=AutomationElement.RootElement.FindAll(TreeScope.Children,new PropertyCondition(AutomationElement.ProcessIdProperty,pid));
-    foreach(AutomationElement e in all)if(e.Current.ClassName=="#32770"){dialog=e;break;}
+    try{dialog=OwnedDialog(pid);}catch(ElementNotAvailableException){}
     if(dialog!=null)break;Thread.Sleep(200);
    }
    if(kind=="diagnose"){

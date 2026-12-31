@@ -81,7 +81,9 @@ public final class MainActivity extends Activity {
             @Override public void onPageFinished(WebView w,String url){if(w==web){ready=HOME.equals(url);if(ready)android.util.Log.i("NexusQA","Local page loaded");}}
             @Override public boolean onRenderProcessGone(WebView w,RenderProcessGoneDetail d){
                 boolean current=w==web;
-                if(current){ready=false;pending=null;web=null;}
+                if(current){ready=false;pending=null;web=null;
+                    if(creative!=null)try{io.execute(creative::close);}catch(RejectedExecutionException ignored){}
+                }
                 try{w.removeJavascriptInterface("NexusAndroid");if(w.getParent() instanceof ViewGroup)((ViewGroup)w.getParent()).removeView(w);w.destroy();}catch(RuntimeException ignored){}
                 android.util.Log.w("NexusQA",d.didCrash()?"Renderer crashed":"Renderer killed");
                 if(current&&!isFinishing()&&!isDestroyed())recovery();return true;

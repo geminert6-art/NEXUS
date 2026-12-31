@@ -226,3 +226,4 @@ label input,label select,label textarea{font-size:16px}
 /* Storage failures stay visible on compact screens until a confirmed save. */
 .tools .sync.save-error{color:#ffb7a4;width:auto;min-width:37px;white-space:nowrap}
 .tools .sync.save-error #state{display:inline;font-size:11px}
+.bar .editor-done{width:auto;min-width:68px;gap:5px;padding:8px 10px;white-space:nowrap}

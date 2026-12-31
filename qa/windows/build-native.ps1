@@ -72,4 +72,19 @@ if($LASTEXITCODE){
 python -m pip install --disable-pip-version-check playwright==1.62.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0
 if($LASTEXITCODE){throw 'Test dependency failed'}
 python qa/windows/native.py --app "$install\NEXUS.exe" --picker $picker --work $work
-if($LASTEXITCODE){throw 'Actual native UI gate failed'}
+if($LASTEXITCODE){
+ # Diagnose exact Host source independently of CDP. Never report this as an
+ # installed-binary gate pass. The original process is already closed by native.py.
+ if(Get-Process -Name NEXUS -ErrorAction SilentlyContinue){throw 'Owned installed app did not close; refusing a second process'}
+ $diag=Join-Path $work 'host-probe';New-Item -ItemType Directory $diag|Out-Null
+ Copy-Item "$out\app" "$diag\app" -Recurse
+ Copy-Item "$out\Microsoft.Web.WebView2.Core.dll","$out\Microsoft.Web.WebView2.WinForms.dll","$out\WebView2Loader.dll" $diag
+ & $csc -nologo -noconfig '-nostdlib+' -langversion:7.2 -platform:x64 -target:exe '-main:Nexus.StartupProbe' '-win32icon:windows/nexus.ico' "-out:$diag\StartupProbe.exe" @refs @files qa\windows\StartupProbe.cs
+ if($LASTEXITCODE){throw 'Host-source startup probe compile failed'}
+ $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $diag 'Profile'
+ Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
+ $dp=Start-Process -FilePath "$diag\StartupProbe.exe" -PassThru -NoNewWindow
+ if(!$dp.WaitForExit(45000)){Stop-Process -Id $dp.Id -Force;Write-Output 'Host source startup probe timed out'}
+ else{Write-Output "Host source startup probe exit: $($dp.ExitCode)"}
+ throw 'Actual installed native UI gate failed (diagnostic only)'
+}

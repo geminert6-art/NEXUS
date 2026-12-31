@@ -330,6 +330,8 @@ function edit(id){
  ${n.type==='task'?'<div class="row">'+select('edit-status','Status',Object.entries(status),n.status)+field('edit-due','Due date',n.due,'type="date"')+'</div>':''}
  <div class="actions">${action('doneEditing','Done','check',id,true)}${btn('archive','Archive','archive',id,'quiet')}</div>`
  panel('Edit '+types[n.type].toLowerCase(),'square-pen',html,{wide:true,id,mode:'edit',back:true})
+ // Keep the completion action reachable while the native keyboard reduces the viewport.
+ pane.querySelector('.bar [data-a=close]').insertAdjacentHTML('beforebegin',btn('doneEditing','Done','check',id,'editor-done'))
  editing={n,dirty:false};$('#editor').value=n.body
  if(n.title==='Untitled'){$('#title').focus();$('#title').select()}else $('#editor').focus()
 }

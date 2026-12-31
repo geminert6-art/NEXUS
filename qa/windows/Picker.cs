@@ -10,6 +10,9 @@ class Picker {
  [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
  [DllImport("user32.dll")]static extern IntPtr GetWindow(IntPtr hwnd,uint cmd);
  [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr hwnd);
+ [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr hwnd);
+ [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")]static extern IntPtr GetAncestor(IntPtr hwnd,uint flags);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr hwnd,StringBuilder text,int max);
  static bool Owned(IntPtr hwnd,int pid){
   for(int i=0;i<12&&hwnd!=IntPtr.Zero;i++,hwnd=GetWindow(hwnd,4)){
@@ -17,7 +20,7 @@ class Picker {
   }
   return false;
  }
- static AutomationElement OwnedDialog(int pid){
+ static AutomationElement OwnedDialog(int pid,out IntPtr actual){
   IntPtr found=IntPtr.Zero;
   EnumWindows((hwnd,_)=>{
    if(!IsWindowVisible(hwnd)||!Owned(hwnd,pid))return true;
@@ -25,7 +28,13 @@ class Picker {
    if(name.ToString()=="#32770"){found=hwnd;return false;}
    return true;
   },IntPtr.Zero);
-  return found==IntPtr.Zero?null:AutomationElement.FromHandle(found);
+  actual=found;return found==IntPtr.Zero?null:AutomationElement.FromHandle(found);
+ }
+ static void Key(IntPtr hwnd,int pid,string key){
+  if(hwnd==IntPtr.Zero||!Owned(hwnd,pid)||!IsWindowVisible(hwnd))throw new Exception("Owned dialog inactive");
+  SetForegroundWindow(hwnd);Thread.Sleep(180);
+  var fg=GetForegroundWindow();if(fg!=hwnd&&GetAncestor(fg,2)!=hwnd)throw new Exception("Owned dialog foreground unavailable");
+  System.Windows.Forms.SendKeys.SendWait(key);
  }
  static AutomationElement Find(AutomationElement root,Condition condition) {return root.FindFirst(TreeScope.Descendants,condition);}
  static void Invoke(AutomationElement element) {if(element==null)throw new Exception("Native picker control absent");((InvokePattern)element.GetCurrentPattern(InvokePattern.Pattern)).Invoke();}
@@ -33,9 +42,9 @@ class Picker {
   if(args.Length<2)return 2;
   try {
    int pid=int.Parse(args[0]); string kind=args[1]; var end=DateTime.UtcNow.AddSeconds(kind=="diagnose"?3:20);
-   AutomationElement dialog=null;
+   AutomationElement dialog=null;IntPtr dialogHandle=IntPtr.Zero;
    while(DateTime.UtcNow<end){
-    try{dialog=OwnedDialog(pid);}catch(ElementNotAvailableException){}
+    try{dialog=OwnedDialog(pid,out dialogHandle);}catch(ElementNotAvailableException){}
     if(dialog!=null)break;Thread.Sleep(200);
    }
    if(kind=="diagnose"){
@@ -45,8 +54,7 @@ class Picker {
     Console.WriteLine("startupDialog=unknown");return 0;
    }
    if(dialog==null)throw new Exception("Owned native dialog absent");
-   var dialogHandle=new IntPtr(dialog.Current.NativeWindowHandle);
-   if(kind=="cancel")Invoke(Find(dialog,new PropertyCondition(AutomationElement.AutomationIdProperty,"2")));
+   if(kind=="cancel")Key(dialogHandle,pid,"{ESC}");
    else if(kind=="file"&&args.Length==3){
     if(!System.IO.File.Exists(args[2]))throw new Exception("Native synthetic fixture missing");
     var edit=Find(dialog,new PropertyCondition(AutomationElement.AutomationIdProperty,"1148"));
@@ -57,7 +65,7 @@ class Picker {
      if(edit==null||!edit.TryGetCurrentPattern(ValuePattern.Pattern,out val))throw new Exception("Native filename field absent");
     }
     var filename=(ValuePattern)val;filename.SetValue(args[2]);if(!String.Equals(filename.Current.Value,args[2],StringComparison.OrdinalIgnoreCase))throw new Exception("Native filename value mismatch");
-    Invoke(Find(dialog,new PropertyCondition(AutomationElement.AutomationIdProperty,"1")));
+    var open=Find(dialog,new PropertyCondition(AutomationElement.AutomationIdProperty,"1"));if(open==null)throw new Exception("Native picker control absent");open.SetFocus();Key(dialogHandle,pid,"{ENTER}");
    } else throw new Exception("Unknown test operation");
    var closed=DateTime.UtcNow.AddSeconds(10);while(dialogHandle!=IntPtr.Zero&&IsWindowVisible(dialogHandle)&&DateTime.UtcNow<closed)Thread.Sleep(150);
    if(dialogHandle!=IntPtr.Zero&&IsWindowVisible(dialogHandle))throw new Exception("Native dialog remained visible");

@@ -35,6 +35,10 @@ with launch(False) as (b,url):
  recovery=q.evaluate('''async()=>{const d=await new Promise((res,rej)=>{const r=indexedDB.open('nexus-atlas',1);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});try{return await new Promise((res,rej)=>{const r=d.transaction('local','readonly').objectStore('local').get('recovery:'+NexusState.ws.id);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}finally{d.close()}}''');assert recovery==first
  p.evaluate('v=>writeExchange(v)',upgraded);review(p);commit(p);assert bodies(p)==bodies(q)
  q.evaluate('v=>writeExchange(v)',p.evaluate('readExchange()'));review(q);commit(q);assert bodies(q)==bodies(p);assert json.loads(q.evaluate('readExchange()'))['format']=='NEXUS/2'
+ # The browser bridge also refuses a downgrade on the actual selected handle.
+ prior=q.evaluate('readExchange()')
+ assert q.evaluate("""async old=>{const bridge=await import('./bridge.js'),x=await bridge.call('openExchange');try{await bridge.call('commitExchange',{token:x.token,text:old});return false}catch(e){return e.message.includes('downgrade')}}""",first)
+ assert q.evaluate('readExchange()')==prior
  # Simulate a legitimate asynchronous local edit completing after review.
  before=q.evaluate('readExchange()');review(q)
  q.evaluate("""async()=>{const {touch}=await import('./model.js');const db=await import('./storage.js');const n=NexusState.ws.items.find(n=>n.body==='First divergent note');n.body='New local edit during review';touch(n);await db.put('space:'+NexusState.ws.id,NexusState.ws)}""")

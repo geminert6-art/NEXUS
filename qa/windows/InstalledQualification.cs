@@ -55,7 +55,7 @@ class InstalledQualification {
   try{
    var stdout=proc.StandardOutput.ReadToEndAsync();var stderr=proc.StandardError.ReadToEndAsync();
    Require(proc.WaitForExit(35000),"Actual native dialog action timed out");
-   if(proc.ExitCode!=0){string reason=stderr.Result;Console.WriteLine("pickerDiagnostic="+(reason.Contains("Owned native dialog absent")?"owned-dialog-absent":reason.Contains("Native picker control absent")?"control-absent":reason.Contains("Native filename field absent")?"filename-absent":"unknown"));}
+   if(proc.ExitCode!=0){string reason=stderr.Result;Console.WriteLine("pickerDiagnostic="+(reason.Contains("Owned native dialog absent")?"owned-dialog-absent":reason.Contains("Native picker control absent")?"control-absent":reason.Contains("Native filename field absent")?"filename-absent":reason.Contains("Native filename value mismatch")?"filename-mismatch":reason.Contains("Native dialog remained visible")?"dialog-remained-visible":reason.Contains("foreground unavailable")?"dialog-not-foreground":"unknown"));}
    Require(proc.ExitCode==0,"Actual native dialog action failed");
   }finally{proc.Dispose();}
  }

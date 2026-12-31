@@ -99,11 +99,21 @@ PHASE=boot-unlock
 "$ADB" -s emulator-5584 shell settings put global transition_animation_scale 0
 PHASE=boot-fixtures
 printf '## Native preview beacon\nSynthetic read-only Android fixture.\n' > "$W/Nexus native QA beacon.md"
-"$ADB" -s emulator-5584 push "$W/Nexus native QA beacon.md" '/sdcard/Download/Nexus native QA beacon.md'
+push_fixture(){
+ local name="$1" deadline=$((SECONDS+60))
+ # Boot completion can precede the guest's emulated shared-storage mount.
+ # Retry only our own synthetic file on the fresh guest, no privilege changes.
+ while ((SECONDS<deadline));do
+  if timeout 5 "$ADB" -s emulator-5584 shell 'test -d /sdcard/Download && test -w /sdcard/Download' >/dev/null 2>&1 && timeout 10 "$ADB" -s emulator-5584 push "$W/$name" "/sdcard/Download/$name" > "$W/push-fixture.log" 2>&1 && timeout 5 "$ADB" -s emulator-5584 shell "test -s '/sdcard/Download/$name'";then return 0;fi
+  sleep 2
+ done
+ echo 'Synthetic fixture write did not become available in the owned guest';return 1
+}
+push_fixture 'Nexus native QA beacon.md'
 "$ADB" -s emulator-5584 shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file:///sdcard/Download/Nexus%20native%20QA%20beacon.md' >/dev/null
 node qa/android/exchange-fixtures.mjs write "$W"
 for name in 'Nexus QA base.nexus' 'Nexus QA remote.nexus';do
- "$ADB" -s emulator-5584 push "$W/$name" "/sdcard/Download/$name"
+ push_fixture "$name"
  "$ADB" -s emulator-5584 shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Download/${name// /%20}" >/dev/null
 done
 RECOVERY_SHA="$(sha256sum "$W/Nexus QA remote.nexus"|cut -d' ' -f1)"
